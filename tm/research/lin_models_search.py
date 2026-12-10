@@ -57,18 +57,29 @@ def linreg(x, y, calc_s:bool = False, fee:float = 0., use_qr:bool = True, min_va
     Compute oos linear regression strategy results with LOOCV
     '''
     # assert x.ndim == 1, "x must be a vector"
-    if x.ndim == 1: x = x[:,None]
-    assert y.ndim == 1, "y must be a vector"
-    assert x.shape[0] == y.size, "x and y must have the same length"
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    valid = ~(np.isnan(x).any(axis = 1) | np.isnan(y))
-    x = x[valid]
-    y = y[valid]
-    n = x.shape[0]
-    if n < min_valid_points: 
-        return None, None, None
-    X = np.hstack((np.ones(n)[:,None], x))
+    if x is not None:
+        if x.ndim == 1: x = x[:,None]
+        assert y.ndim == 1, "y must be a vector"
+        assert x.shape[0] == y.size, "x and y must have the same length"
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        valid = ~(np.isnan(x).any(axis = 1) | np.isnan(y))
+        x = x[valid]
+        y = y[valid]
+        n = x.shape[0]
+        if n < min_valid_points: 
+            return None, None, None
+        X = np.hstack((np.ones(n)[:,None], x))
+    else:
+        assert y.ndim == 1, "y must be a vector"
+        y = np.asarray(y, dtype=float)
+        valid = ~np.isnan(y)
+        y = y[valid]
+        n = y.size
+        if n < min_valid_points: 
+            return None, None, None
+        X = np.ones((n, 1))
+
     if calc_s:
         if use_qr:
             # Compute b using QR decomposition
