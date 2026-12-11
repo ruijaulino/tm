@@ -5,4 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tm"
 version = "0.1.0"
-dependencies = []
+dependencies = ["numpy>=1.22", "pandas>=2", "scipy", "matplotlib", "tqdm"]
+
+[project.optional-dependencies]
+test = ["pytest"]
