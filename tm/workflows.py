@@ -35,7 +35,7 @@ def cvbt_path(
     dataset: Union[Data, Dataset],
     modelset: Union["Model", "ModelSet"],
     k_folds: int = 4,
-    seq_path: bool = True,
+    seq_path: bool = False,
     use_remaining_folds_on_seq_path: bool = False,
     start_fold: int = 0,
     burn_fraction: float = 0.1,
@@ -45,7 +45,7 @@ def cvbt_path(
     gap: int = 0,
     seed=None,
 ) -> Union[Data, Dataset]:
-    """Evaluate in place. The gap counts retained observations per series."""
+    """Evaluate in place using all other folds by default. Set seq_path=True for walk-forward splits."""
     if not 0 <= start_fold < k_folds:
         raise ValueError("Invalid start_fold")
     if min_burn_points < 0 or not 0 <= burn_fraction <= 1:
@@ -84,7 +84,7 @@ def cvbt(
     modelset: Union["Model", "ModelSet"],
     n_paths: int = 5,
     k_folds: int = 4,
-    seq_path: bool = True,
+    seq_path: bool = False,
     use_remaining_folds_on_seq_path: bool = False,
     start_fold: int = 0,
     burn_fraction: float = 0.1,
@@ -94,7 +94,7 @@ def cvbt(
     gap: int = 0,
     seed=None,
 ) -> Paths:
-    """Run independent copies. The seed controls outer fold trimming only."""
+    """Run independent paths using all other folds by default. The seed controls outer trimming."""
     paths = Paths()
     for path_seed in tqdm.tqdm(np.random.SeedSequence(seed).spawn(n_paths)):
         paths.add(cvbt_path(

@@ -105,9 +105,18 @@ class RegressionTests(unittest.TestCase):
         self.assertLess(train.ts.max(), test.ts.min())
         self.assertEqual((train.n, test.n), (4, 4))
 
-    def test_default_path_skips_first_fold(self):
+    def test_default_backtests_evaluate_every_fold(self):
+        opts = dict(k_folds=3, burn_fraction=0, min_burn_points=0)
         data = tm.Data.from_df(sample())
-        result = tm.cvbt_path(data, fitted(), k_folds=3, burn_fraction=0, min_burn_points=0)
+        paths = tm.cvbt(data, fitted(), n_paths=1, **opts)
+        result = tm.cvbt_path(data, fitted(), **opts)
+        np.testing.assert_allclose(paths[0]["data"].w, 1.)
+        np.testing.assert_allclose(result.w, 1.)
+
+    def test_walk_forward_skips_first_fold(self):
+        data = tm.Data.from_df(sample())
+        result = tm.cvbt_path(data, fitted(), k_folds=3, seq_path=True,
+                              burn_fraction=0, min_burn_points=0)
         np.testing.assert_allclose(result.w[:4], 0.)
         np.testing.assert_allclose(result.w[4:], 1.)
 
@@ -137,7 +146,8 @@ class RegressionTests(unittest.TestCase):
             np.testing.assert_allclose(ds["a"].w, 0.)
             return np.stack([path["data"].w for path in paths])
 
-        np.testing.assert_allclose(run(0)[:, 40:80], 38)
+        # Two training folds of 40 rows, with a two-row gap on each side.
+        np.testing.assert_allclose(run(0)[:, 40:80], 76)
         np.testing.assert_array_equal(run(0.3), run(0.3))
 
     def test_gap_counts_each_series_observations(self):
@@ -153,7 +163,7 @@ class RegressionTests(unittest.TestCase):
                 for key, data in test.items():
                     data.s[:] = self.sizes[key]
 
-        tm.cvbt_path(ds, CheckSizes(), k_folds=3, gap=2,
+        tm.cvbt_path(ds, CheckSizes(), k_folds=3, gap=2, seq_path=True,
                      burn_fraction=0, min_burn_points=0)
         np.testing.assert_array_equal(ds["daily"].s, np.repeat([0, 6, 14], 8))
         np.testing.assert_array_equal(ds["sparse"].s, np.repeat([0, 2, 6], 4))

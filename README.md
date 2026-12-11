@@ -133,7 +133,7 @@ The allocation `sw` scales the whole strategy. The asset position `w_y1` is alre
 
 ## Backtest settings
 
-- **Walk-forward validation** is the default. Each fold fits on earlier observations. Leave `use_remaining_folds_on_seq_path=False` to avoid training the first fold on future data. Explicit `seq_path=False` allows later observations in training.
+- **Default validation** (`seq_path=False`) evaluates every fold and trains on the remaining folds, which can include later observations. Both examples explicitly use `seq_path=True` for walk-forward validation. This skips the first fold and trains only on earlier observations when `use_remaining_folds_on_seq_path=False`.
 - **Training windows** restart evaluation history at each fold. Rolling models may need additional warm-up rows. Both examples exclude the initial training fold. Adjust the cutoff for other sample sizes, fold counts or starting folds.
 - **Random trimming** is disabled in the examples. Set both burn parameters above zero to trim training windows. Use `seed=42` to reproduce outer trimming across paths. Estimators and inner validation may have separate random state.
 - **Gap** excludes additional observations per series after trimming. For example, `gap=5` removes the five retained training observations nearest each side of the test window.
