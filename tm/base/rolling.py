@@ -6,7 +6,6 @@ Legacy class names remain aliases for compatibility.
 import numpy as np
 from .base import BaseModel
 from .state_model import StateModel, EnsembleStateModel
-import numpy as np
 
 def _filter(values, f):
     values, f = np.asarray(values, dtype=float), np.asarray(f, dtype=float)

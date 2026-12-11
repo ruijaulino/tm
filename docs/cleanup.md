@@ -2,7 +2,11 @@
 
 No deletion is required to run the fixes. Paths below are relative to the repository root.
 
-## Remove after a quick check
+## Completed cleanup
+
+Removed the duplicate Gaussian module and redundant installation note listed below,
+the repeated NumPy import, the commented allocation implementation and the obsolete
+workflow demonstrations. Generated caches and notebook autosaves were left intact.
 
 | Path | Reason and check |
 | --- | --- |
@@ -40,6 +44,4 @@ trends.py
 
 - Keep `tm/base/rollvar.py` as a compatibility module while older imports or saved models may rely on it.
 - Keep `tm/post_process.py`, `tm/base/gaussian.py`, package initializers, LICENSE and project metadata.
-- Remove the duplicate NumPy import in `tm/base/rolling.py` and the commented legacy allocation implementation in `tm/allocation/allocation.py` after confirming version control preserves it.
-- Retire the demonstration functions at the bottom of `tm/workflows.py` after migrating useful examples. They reference an obsolete model name, unsupported allocation arguments and model classes that are not imported there.
 - Before committing cleanup, run the regression suite and reopen both examples. Check downstream projects separately because a repository search cannot prove that external consumers have migrated.

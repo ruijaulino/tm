@@ -8,16 +8,22 @@ import tqdm
 from tm.constants import *
 
 def split_ts(ts, k_folds=4):
-    # join all ts arrays, compute unique values
-    # and split array
-    idx_folds = np.array_split(ts, k_folds)
-    return [(fold[0], fold[-1]) for fold in idx_folds]
+    if not 2 <= k_folds <= len(ts):
+        raise ValueError("Need at least two nonempty folds")
+    return [(f[0], f[-1]) for f in np.array_split(ts, k_folds)]
 
-def datetime_to_int(index: pd.DatetimeIndex):
-    return index.view(np.int64) // 10**9
+
+def datetime_to_int(index):
+    if index.hasnans:
+        raise ValueError("Missing timestamp")
+    seconds = index.as_unit("s").asi8
+    if np.any(seconds[1:] <= seconds[:-1]):
+        raise ValueError("Use strictly increasing, unique epoch seconds")
+    return seconds
+
 
 def int_to_datetime(ts):
-    return pd.to_datetime(ts * 10**9)
+    return pd.to_datetime(ts, unit="s")
 
 def contiguous_prefix_slices(columns: np.ndarray) -> Dict[str, slice]:
     columns = [c.split(SEPARATOR_VARIABLES)[0] for c in columns] # added this
@@ -87,6 +93,7 @@ class Data:
             seq_path: bool = False,
             use_remaining_folds_on_seq_path: bool = False,
             folds_ts: list = None,
+            rng=None,
             **kwargs
             ):
         
@@ -103,14 +110,14 @@ class Data:
 
         # create training data
         if not seq_path:
-            train_data = self.before(ts = ts_lower).random_segment(burn_fraction, min_burn_points)
-            train_data_add = self.after(ts = ts_upper).random_segment(burn_fraction, min_burn_points)
+            train_data = self.before(ts = ts_lower).random_segment(burn_fraction, min_burn_points, rng=rng)
+            train_data_add = self.after(ts = ts_upper).random_segment(burn_fraction, min_burn_points, rng=rng)
             train_data.stack(train_data_add, allow_both_empty = True)
         else:
             if test_fold_idx == 0 and use_remaining_folds_on_seq_path: 
-                train_data = self.after(ts = ts_upper).random_segment(burn_fraction, min_burn_points)                
+                train_data = self.after(ts = ts_upper).random_segment(burn_fraction, min_burn_points, rng=rng)
             else:
-                train_data = self.before(ts = ts_lower).random_segment(burn_fraction, min_burn_points)
+                train_data = self.before(ts = ts_lower).random_segment(burn_fraction, min_burn_points, rng=rng)
 
         return train_data, test_data
         
@@ -155,39 +162,26 @@ class Data:
         return self.to_df().__repr__()
 
     def _get_columns(self, columns):
-        def extract_prefix(name):
-            return ''.join(filter(str.isalpha, name))
-        columns = sorted(columns, key=extract_prefix)
-
-        x = x_cols = t = t_cols = z = z_cols = None
-
-        prefix_slices = contiguous_prefix_slices(columns)
-        
-        assert Y in prefix_slices, f"{Y} need to be in selected columns"
-        y_cols = prefix_slices[Y]
-        idx = np.where(np.isin(self.y_cols, columns[y_cols]))[0]        
-        y = self.y[:, idx]
-        y_cols = columns[y_cols]
-
-        if X in prefix_slices:
-            x_cols = prefix_slices[X]
-            idx = np.where(np.isin(self.x_cols, columns[x_cols]))[0]        
-            x = self.x[:, idx]
-            x_cols = columns[x_cols]
-
-        if T in prefix_slices:
-            t_cols = prefix_slices[T]
-            idx = np.where(np.isin(self.t_cols, columns[t_cols]))[0]        
-            t = self.t[:, idx]
-            t_cols = columns[t_cols]
-        if Z in prefix_slices:
-            z_cols = prefix_slices[Z]
-            idx = np.where(np.isin(self.z_cols, columns[z_cols]))[0]        
-            z = self.z[:, idx]
-            z_cols = columns[z_cols]
-        cls = type(self)
-        return cls(ts=self.ts, y=y, x=x, z=z, t=t, msidx=self.msidx,
-                   y_cols=y_cols, x_cols=x_cols, t_cols=t_cols, z_cols=z_cols)               
+        missing = set(columns) - set(self.columns)
+        if missing:
+            raise ValueError(f"Missing columns: {sorted(missing)}")
+        selected = {}
+        for prefix in (Y, X, T, Z):
+            names = [c for c in columns if
+                     ''.join(filter(str.isalpha, c.split(SEPARATOR_VARIABLES)[0])) == prefix]
+            if not names:
+                continue
+            available = pd.Index(getattr(self, prefix + "_cols"))
+            if not available.is_unique:
+                raise ValueError(f"Duplicate {prefix} columns")
+            indices = available.get_indexer(names)
+            if (indices < 0).any():
+                raise ValueError(f"Missing {prefix} columns")
+            selected[prefix] = getattr(self, prefix)[:, indices]
+            selected[prefix + "_cols"] = np.asarray(names)
+        if list(self.y_cols) != list(selected["y_cols"]):
+            raise ValueError("Target names and order must match training")
+        return Data(ts=self.ts, msidx=self.msidx, **selected)
 
     @classmethod
     def from_df(cls, df: pd.DataFrame):
@@ -196,6 +190,8 @@ class Data:
 
         df = df.copy(deep = True)
 
+        if not df.columns.is_unique:
+            raise ValueError("Duplicate column names")
         df.index = pd.to_datetime(df.index)
         ts = datetime_to_int(df.index)
         
@@ -264,11 +260,15 @@ class Data:
         first, last = np.where(mask)[0][[0, -1]]
         return self[first:last+1]
 
-    def random_segment(self, burn_fraction: float, min_burn_points: int):
+    def random_segment(self, burn_fraction: float, min_burn_points: int, rng=None):
         if self.n == 0:
             return self
-        start = np.random.randint(min_burn_points, max(int(self.n * burn_fraction), min_burn_points + 1))
-        end = np.random.randint(min_burn_points, max(int(self.n * burn_fraction), min_burn_points + 1))
+        if self.n <= 2 * min_burn_points:
+            return self[:0]
+        upper = min(max(int(self.n * burn_fraction), min_burn_points + 1),
+                    (self.n - 1) // 2 + 1)
+        draw = np.random.randint if rng is None else rng.integers
+        start, end = draw(min_burn_points, upper, size=2)
         return self[start:self.n - end]
 
     def stack(self, data: 'Data', allow_both_empty: bool = False):
@@ -367,7 +367,8 @@ class Dataset(dict):
             burn_fraction: float = 0.1, 
             min_burn_points: int = 1, 
             seq_path: bool = False,
-            use_remaining_folds_on_seq_path: bool = False
+            use_remaining_folds_on_seq_path: bool = False,
+            rng=None
             ):
         
         if seq_path and test_fold_idx == 0 and not use_remaining_folds_on_seq_path:
@@ -380,6 +381,7 @@ class Dataset(dict):
 
         for key, data in self.items():
             train_data, test_data = data.split(
+                                                rng=rng,
                                                 test_fold_idx = test_fold_idx,
                                                 burn_fraction = burn_fraction,
                                                 min_burn_points = min_burn_points,

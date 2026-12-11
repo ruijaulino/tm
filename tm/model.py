@@ -185,83 +185,48 @@ class Model:
             self.estimate_allocation(transformed_data)
             self._is_estimated = True
 
-    def evaluate(self, data:Data):
-        """Evaluate the model using the test data and return performance metrics."""
-        # this will change fields s, weight_* in data object inplace        
-        # evaluation of a model can be an expensive operation and so this tries to
-        # be more efficient!        
-        
-        # apply transforms on whole data (it creates a copy if transformations are applied)
-        # this prevents too much copies when iterating over the arrays
-        
-        #print('evaluate: ', self.needed_columns, data.columns)
-        if self._is_estimated:
+    def _weights(self, data, live=False):
+        if not self._is_estimated or data.empty:
+            raise ValueError("Need a fitted model and nonempty data")
+        aligned = data._get_columns(self.needed_columns)
+        if live:
+            if not np.all(aligned.y[-1] == Y_LIVE_VALUE):
+                raise ValueError("Invalid live target")
+            if aligned.t is not None and not np.all(aligned.t[-1] == T_LIVE_VALUE):
+                raise ValueError("Invalid live auxiliary target")
+        transformed = self.transform(aligned)
+        if live:
+            transformed.y[-1] = Y_LIVE_VALUE
+            if transformed.t is not None:
+                transformed.t[-1] = T_LIVE_VALUE
+        mu, cov = self.base_model.posterior_predictive(
+            **transformed.as_dict(is_live=live))
+        if mu.ndim == 1:
+            mu = mu[:, None]
+        if cov.ndim == 1:
+            cov = cov[:, None, None]
+        mu, cov = self.transforms.scale_back_moments(mu, cov)
+        w = np.asarray(self.allocation.get_weight(mu, cov), dtype=float).copy()
+        if w.shape != aligned.y.shape:
+            raise ValueError("Expected one weight per row and target")
+        if self.performance_alpha:
+            past = np.einsum("ij,ij->i", w[:-1], aligned.y[:-1])
+            gate = ema(past, alpha=self.performance_alpha) > 0
+            w[0] = 0
+            w[1:] *= gate[:, None]
+        return w
 
-            assert all(e in self.needed_columns for e in data.columns), "data for evaluate does not contain the needed columns"
-            data_f = data._get_columns(self.needed_columns) # filter because it may come with more columns in some special cases
-
-            if not data_f.empty:
-                transformed_data = self.transform(data_f)
-
-                # compute the posterior predictive on data
-                # this will generate arrays mu and cov that correspond to each point in data.y
-                mu, cov = self.base_model.posterior_predictive(**transformed_data.as_dict())      
-                if mu.ndim == 1:
-                    mu = mu.reshape((mu.size, 1))
-                if cov.ndim == 1:
-                    cov = cov.reshape((cov.size, 1, 1))
-                # transform back into appropriate scale
-                mu, cov = self.transforms.scale_back_moments(mu, cov)
-                w = self.allocation.get_weight(mu, cov)        
-                # compute strategy
-                s = np.einsum('ij,ij->i', w, data.y)
-                
-                # evaluate if strategy has been performing
-                if self.performance_alpha!=0:
-                    s_ema = ema(s, alpha=self.performance_alpha)
-                    tmp = np.sign(s_ema[:-1])
-                    tmp[tmp<0] = 0
-                    w[0] *= 0
-                    w[1:] *= tmp[:, None]
-                    # recompute strategy
-                    s = np.einsum('ij,ij->i', w, data.y)
-
-                data.s[:] = s
-                data.w[:] = w
-            
+    def evaluate(self, data):
+        if data.empty:
+            return data
+        w = self._weights(data)
+        data.s[:] = np.einsum("ij,ij->i", w, data.y)
+        data.w[:] = w
         return data
 
+    def live(self, data, **kwargs):
+        return self._weights(data, live=True)[-1].copy()
 
-    # this should be removed...
-    def live(self, data:Data, **kwargs):
-        # live is implemented on it's own although it performs
-        # similar computations as in evaluate
-        # note that data must be provided in a defined way for live evaluation
-
-        #assert all(e in self.needed_columns for e in data.columns), "data for evaluate does not contain the needed columns"
-        data_f = data#._get_columns(self.needed_columns) # filter because it may come with more columns in some special cases
-
-        # apply transforms
-        transformed_data = self.transforms.transform(data_f)
-        transformed_data.y[-1] = data.y[-1] # restore value        
-        use_t = transformed_data.t is not None
-        # check data format for live execution
-        assert (transformed_data.y[-1] == Y_LIVE_VALUE).all(), f"In a live setting, the last observation of y must have been generated artificially with {Y_LIVE_VALUE}"    
-        if use_t:
-            transformed_data.t[-1] = data_f.t[-1] # restore value        
-            assert (transformed_data.t[-1] == T_LIVE_VALUE).all(), f"In a live setting, the last observation of t must have been generated artificially with {T_LIVE_VALUE}"    
-        # it does not matter that we are making more computations than needed here because it
-        # is a fast operation done only once when execution live
-        mu, cov = self.base_model.posterior_predictive(**transformed_data.as_dict(is_live = True))
-        if mu.ndim == 1:
-            mu = mu.reshape((mu.size, 1))
-        if cov.ndim == 1:
-            cov = cov.reshape((cov.size, 1, 1))        
-        # transform back into appropriate scale
-        mu, cov = self.transforms.scale_back_moments(mu, cov)
-        w = self.allocation.get_weight(mu, cov, live=True)  
-        return np.atleast_1d(w)
-        
     def save(self, filepath):
         with open(filepath, 'wb') as f:
             pickle.dump(self, f, pickle.HIGHEST_PROTOCOL)
@@ -442,7 +407,7 @@ class ModelSet(dict):
             self[k].evaluate(data)   
         # set portfolio weight on dataset                
         for k, data in dataset.items():
-            data.sw[:] *= self.sw.get(k, 0)
+            data.sw[:] = self.sw.get(k, 0)
         return dataset
 
     def live(self, dataset:Dataset):
@@ -454,7 +419,7 @@ class ModelSet(dict):
 
         # set portfolio weight on dataset                
         for k, _ in dataset.items():
-            out[k].update({'sw':self.sw.get(k, 1)})
+            out[k].update({"sw": self.sw.get(k, 0)})
 
         return out
 

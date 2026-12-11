@@ -1,6 +1,6 @@
 # Manual changes for tm 0.1.0
 
-Apply these edits together. The tests describe the proposed behavior and should fail on the original package. Keep a copy of prior research results and rerun them after changing defaults.
+These changes are implemented. The snippets record the migration from the earlier behavior. See the package source for the current implementation. Keep a copy of prior research results and rerun them after changing defaults.
 
 ## 1. Declare runtime requirements
 

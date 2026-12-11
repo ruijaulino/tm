@@ -140,6 +140,37 @@ class RegressionTests(unittest.TestCase):
         np.testing.assert_allclose(run(0)[:, 40:80], 38)
         np.testing.assert_array_equal(run(0.3), run(0.3))
 
+    def test_gap_counts_each_series_observations(self):
+        ds = tm.Dataset()
+        ds.add("daily", sample(24))
+        ds.add("sparse", sample(24).iloc[::2])
+
+        class CheckSizes:
+            def estimate(self, train):
+                self.sizes = {key: data.n for key, data in train.items()}
+
+            def evaluate(self, test):
+                for key, data in test.items():
+                    data.s[:] = self.sizes[key]
+
+        tm.cvbt_path(ds, CheckSizes(), k_folds=3, gap=2,
+                     burn_fraction=0, min_burn_points=0)
+        np.testing.assert_array_equal(ds["daily"].s, np.repeat([0, 6, 14], 8))
+        np.testing.assert_array_equal(ds["sparse"].s, np.repeat([0, 2, 6], 4))
+
+    def test_duplicate_features(self):
+        df = sample()
+        df.columns = ["y1", "x1", "x1"]
+        with self.assertRaises(ValueError):
+            tm.Data.from_df(df)
+
+    def test_target_order_must_match(self):
+        df = sample().assign(y2=0.01)
+        model = fitted()
+        model.estimate(tm.Data.from_df(df))
+        with self.assertRaisesRegex(ValueError, "Target names"):
+            model.evaluate(tm.Data.from_df(df[["y2", "y1", "x1", "x2"]]))
+
     def test_real_gaussian_path(self):
         df = sample(240)
         df["y1"] = np.linspace(0.01, 0.02, len(df))

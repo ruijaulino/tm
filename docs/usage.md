@@ -1,19 +1,18 @@
 # Using tm
 
-The package fits trading models, converts predictive moments into positions and evaluates those positions over time. Start with [manual changes](manual-changes.md) for the proposed fixes and [cleanup](cleanup.md) for repository housekeeping.
+The package fits trading models, converts predictive moments into positions and evaluates those positions over time. Start with [manual changes](manual-changes.md) for the migration notes and [cleanup](cleanup.md) for repository housekeeping.
 
 ## Installation and verification
 
-From the repository root in PowerShell, use a fresh Python environment. Install dependencies explicitly until the project metadata is updated.
+From the repository root in PowerShell, use a fresh Python environment. Install the editable package with its test dependencies.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install "numpy>=1.22" "pandas>=2" scipy matplotlib tqdm pytest
-.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
 .\.venv\Scripts\python.exe -m pytest -q tests
 ```
 
-After updating the metadata, the two installation commands can be replaced with `.\.venv\Scripts\python.exe -m pip install -e ".[test]"`. The tests also run with `python -m unittest discover -s tests`. Run from the project root so imports resolve to this checkout.
+The tests also run with `python -m unittest discover -s tests`. Run from the project root so imports resolve to this checkout.
 
 ## Input contract
 
@@ -27,7 +26,7 @@ Use one row per observation and a sorted DatetimeIndex. Keep timestamps unique a
 | t1 | Optional non-tradable target |
 | msidx | Optional sequence identifier. A change starts a new segment. |
 
-Keep target columns in training order. Before applying the fixes, keep every feature in training order too. Features derived from closing prices must be lagged if those prices are unavailable at decision time.
+Keep target columns in training order. Features are aligned by name. Features derived from closing prices must be lagged if those prices are unavailable at decision time.
 
 ## Minimal walk-forward backtest
 
@@ -54,7 +53,7 @@ print(result.iloc[100:][["s", "w_y1"]].head())
 The first 100 rows form the initial training window. Exclude them from performance statistics. Skipped rows retain their input values, so start with fresh data. Each subsequent fold fits a copy of the model on earlier observations. A fold boundary restarts the evaluation history. The workflow does not automatically supply prior observations to rolling predictors.
 
 - `cvbt_path` writes into its input. `cvbt` copies the input for each path. A single Data object appears under the key `data`. Dataset keys are preserved.
-- The original default includes future training rows. Pass `seq_path=True` explicitly and leave `use_remaining_folds_on_seq_path=False`. After the edits, use `gap=5, seed=42` for five additional excluded observations and repeatable outer trimming. Set both burn parameters to zero to disable random trimming.
+- Walk-forward validation is the default. Keep `seq_path=True` and leave `use_remaining_folds_on_seq_path=False`. Use `gap=5, seed=42` for five additional excluded observations and repeatable outer trimming. Set both burn parameters to zero to disable random trimming.
 - For multiple series, use `Dataset.add(key, df)` and `ModelSet.add(key, model)` with matching keys. The inner validation settings are independent. If using sequential inner folds, account for skipped rows in inner statistics before interpreting the resulting weights.
 - `s` is the row-wise sum of positions times returns before fees. `sw` is the strategy allocation. Sequential fees use absolute position changes and exempt the first row. Other fees use gross exposure each row. A fee of 0.001 represents 10 basis points.
 
@@ -70,7 +69,7 @@ weights = model.live(tm.Data.from_df(future))
 print(weights)
 ```
 
-Supply real features for the prediction row and use `T_LIVE_VALUE` for any final auxiliary targets. The placeholders are not realized returns. For performance filtering after the changes, pass history starting at the same boundary as the corresponding evaluation. A single live row with filtering enabled produces zero exposure. This approach recomputes history with the fitted model and does not reconstruct positions from earlier model versions.
+Supply real features for the prediction row and use `T_LIVE_VALUE` for any final auxiliary targets. The placeholders are not realized returns. For performance filtering, pass history starting at the same boundary as the corresponding evaluation. A single live row with filtering enabled produces zero exposure. This approach recomputes history with the fitted model and does not reconstruct positions from earlier model versions.
 
 ## Test scope
 
