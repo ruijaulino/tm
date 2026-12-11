@@ -1,6 +1,20 @@
+"""Regression, state and rolling estimators for tm.Model."""
 from .base import BaseModel
-from .state_model import StateModel, ThresholdStateModel, toStateModel, EnsembleStateModel
-from .rolling import RollingVarianceEnsembleStateModel, RollingVarianceStateModel, RollingVarianceLinearRegression, RollingPrecisionWeightedMean, RollingInverseMultivariateVolatility, RollingInverseVolatility, RollingMean, RollingCovariance, RollingVariance, RollVarEnsembleStateModel, RollVarStateModel, RollVarLinRegr, RollVarMean, RollInvMultiVol, RollInvVol, RollMean, RollCov, RollVar
-from .bayes_lr import BayesianLinearRegression
-from .model_converters import AsSingle, AsUnivariate
-from .gaussian import uGaussian
+from .regression import BayesianLinearRegression, ConstantRegression, LinearRegression
+from .state_model import EnsembleStateModel, StateModel, ThresholdStateModel, toStateModel
+from .rolling import (
+    RollingCovariance,
+    RollingInverseMultivariateVolatility,
+    RollingInverseVolatility,
+    RollingMean,
+    RollingPrecisionWeightedMean,
+    RollingVariance,
+    RollingVarianceEnsembleStateModel,
+    RollingVarianceLinearRegression,
+    RollingVarianceStateModel,
+    RollCov, RollInvMultiVol, RollInvVol, RollMean, RollVar,
+    RollVarEnsembleStateModel, RollVarLinRegr, RollVarMean, RollVarStateModel,
+)
+
+# Preserve the original public name for the intercept-only regression.
+uGaussian = ConstantRegression

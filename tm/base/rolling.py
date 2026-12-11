@@ -5,13 +5,13 @@ Legacy class names remain aliases for compatibility.
 """
 import numpy as np
 from .base import BaseModel
+from .regression import LinearRegression
 from .state_model import StateModel, EnsembleStateModel
+
 
 def _filter(values, f):
     values, f = np.asarray(values, dtype=float), np.asarray(f, dtype=float)
     if values.ndim < 1 or not np.isfinite(values).all():
-        print(values)
-        print(f)
         raise ValueError('values must be a finite array with a time axis')
     if f.ndim != 1 or f.size == 0 or not np.isfinite(f).all() or np.any(f < 0) or not np.any(f > 0):
         raise ValueError('filter must be finite, nonnegative and have positive mass')
@@ -69,145 +69,203 @@ def predictive_rollmean(y, f, lag=0):
 
 
 def diagonalize_covs(cov):
-    '''
-    keeps only the diagonal part of every entry of cov (nXdXd)
-    outputs (nXdXd) as well
-    '''
-    diag = np.diagonal(cov, axis1=1, axis2=2)      # (n, d)
-    out = np.zeros_like(cov)
-    idx = np.arange(cov.shape[1])
-    out[:, idx, idx] = diag    
-    return out
+    """Keep the diagonal of each covariance matrix."""
+    return np.eye(cov.shape[1]) * cov
 
-class RollingMean(BaseModel):
-    def __init__(self, phi = 0.95, phi_frac_cover = 0.95, reversion = False, min_points = 10, side = None, use_var = False, lag = 0):
+
+def _kernel(phi, coverage):
+    if not 0 < phi < 1 or not 0 < coverage < 1:
+        raise ValueError("phi and phi_frac_cover must be between zero and one")
+    length = max(1, int(np.log(1 - coverage) / np.log(phi) - 1) + 1)
+    return (1 - phi) * np.power(phi, np.arange(length))
+
+
+def _target(y):
+    y = np.asarray(y, dtype=float)
+    if y.ndim == 2 and y.shape[1] == 1:
+        y = y[:, 0]
+    if y.ndim != 1:
+        raise ValueError("Expected one target column")
+    return y
+
+
+class _Rolling(BaseModel):
+    """Common decay, warm-up and lag settings for rolling predictions."""
+
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
         self.phi = phi
         self.phi_frac_cover = min(phi_frac_cover, 0.9999)
         self.min_points = min_points
-        self.reversion = reversion
-        self.side = side
         self.lag = lag
-        self.use_var = use_var
 
-    def view(self, **kwargs):
-        pass
+    @property
+    def _weights(self):
+        return _kernel(self.phi, self.phi_frac_cover)
 
     def estimate(self, **kwargs):
-        pass
+        return self
 
-    def posterior_predictive(self, y, is_live = False, **kwargs):
-        '''
-        works for multivariate y...
-        '''
-        #if y.ndim == 2:
-        #    assert y.shape[1] == 1, "y must contain a single target for RollingMean model"
-        #    y = y[:, 0]          
-
-        if y.size != 0:
-            # create filter
-            k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-            f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-            m = predictive_rollmean(y, f, lag = self.lag)
-            if self.reversion:
-                m*=-1
-            if self.side is not None:
-                m[m*self.side < 0] = 0
-            # burn some observations
-            if is_live and y.shape[0] < f.size:
-                print('Data is not enough for live. Return zero weight...')
-            m[:min(f.size,self.min_points)] = 0
-            return m, np.ones_like(y)        
-        else:
-            return np.zeros_like(y), np.ones_like(y)
+    def _risk(self, y, multiplier, inverse=False):
+        """Scale only off-diagonals. Inverse volatility uses D R instead of D R D."""
+        f = self._weights
+        cov = predictive_rollcov(y, f, self.lag)
+        cov[:min(len(f), self.min_points)] = np.eye(y.shape[1])
+        if self.diagonalize:
+            cov = diagonalize_covs(cov)
+        elif multiplier != 1:
+            diag = diagonalize_covs(cov)
+            cov = diag + multiplier * (cov - diag)
+        if inverse:
+            std = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))
+            return cov / std[:, None, :]
+        return cov
 
 
+class RollingMean(_Rolling):
+    """Lagged exponentially weighted mean with optional direction filtering."""
 
-class RollingVariance(BaseModel):
-    def __init__(self, 
-                 base_model:BaseModel,
-                 phi = 0.95,  
-                 phi_frac_cover = 0.95,
-                 min_points = 10,
-                 lag = 0
-                ):
-        self.phi = phi
-        self.phi_frac_cover = min(phi_frac_cover, 0.9999)
-        self.min_points = min_points
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, reversion=False,
+                 min_points=10, side=None, use_var=False, lag=0):
+        super().__init__(phi, phi_frac_cover, min_points, lag)
+        self.reversion = reversion
+        self.side = side
+        self.use_var = use_var
+
+    def posterior_predictive(self, y, **kwargs):
+        f = self._weights
+        mean = predictive_rollmean(y, f, self.lag)
+        if self.reversion:
+            mean *= -1
+        if self.side is not None:
+            mean[mean * self.side < 0] = 0
+        mean[:min(len(f), self.min_points)] = 0
+        if mean.ndim == 1:
+            return mean, np.ones_like(mean)
+        # Model allocation expects one covariance matrix per observation.
+        n, d = mean.shape
+        return mean, np.broadcast_to(np.eye(d), (n, d, d)).copy()
+
+
+class RollingVariance(_Rolling):
+    """Combine a single-target mean model with lagged second moments."""
+
+    def __init__(self, base_model, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
+        super().__init__(phi, phi_frac_cover, min_points, lag)
         self.base_model = base_model
-        self.lag = lag
-        try:
-            if self.base_model.min_points != self.min_points:
-                print('Warning: setting min_points in RollingVariance different than in base_model')
-        except:
-            pass 
-    
-    def view(self, plot = False, **kwargs):
-        self.base_model.view(plot = plot)
 
-    def estimate(self, y = None, x = None, t = None, z = None, msidx = None, **kwargs):   
-        '''
-        estimate without penalizing with varying variance...
-        we can add that but maybe it's too much unjustified complexity        
-        '''
+    def view(self, **kwargs):
+        self.base_model.view(**kwargs)
 
-        # compute roll variance for y
-        if y.ndim == 2:
-            assert y.shape[1] == 1, "y must contain a single target for a RollingVariance model"
-            y = y[:, 0]  
+    def estimate(self, y, x=None, t=None, z=None, msidx=None, **kwargs):
+        values = _target(y)
+        f = self._weights
+        v = rollvar(values, f) if len(values) > len(f) else np.ones_like(values)
+        v[v == 0] = 1e8
+        self.base_model.estimate(y=values, x=x, t=t, z=z, msidx=msidx, v=v)
+        return self
 
-        k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-        f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-        if y.size < f.size+1:
-            var = np.ones_like(y)
-        else:
-            var = rollvar(y, f) 
-            var[var==0] = 1e8
-        self.base_model.estimate(y = y, x = x, t = t, z = z, msidx = msidx, v = var)
+    def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
+        values = _target(y)
+        if not len(values):
+            return values.copy(), np.ones_like(values)
+        f = self._weights
+        v = predictive_rollvar(values, f, self.lag)
+        v[v == 0] = 1e8
+        mean, _ = self.base_model.posterior_predictive(
+            y=values[:, None], x=x, t=t, z=z, msidx=msidx, v=v, is_live=is_live)
+        v[:min(len(f), self.min_points)] = 1
+        return mean, v
 
-    def posterior_predictive(self, y = None, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
-        '''
-        x: numpy (m, p) array
-        '''            
-        if y.ndim == 2:
-            assert y.shape[1] == 1, "y must contain a single target for a RollingVariance model"
-            y = y[:, 0]          
-        if y.size != 0:
-            k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-            f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-            v = predictive_rollvar(y, f, lag = self.lag)
-            v[v == 0] = 1e8
-            m, _ = self.base_model.posterior_predictive(y = y[:,None], x = x, t = t, z = z, msidx = msidx, v = v)                
-            # create filter
-            # burn some observations
-            if is_live and y.size < f.size+1:
-                print('Data is not enough for live. Return zero weight...')
-            # m[:f.size] = 0
-            v[:min(f.size,self.min_points)] = 1
 
-            return m, v
-        else:
-            return np.zeros_like(y), np.ones_like(y)
+class RollingInverseVolatility(_Rolling):
+    """Unit signal scaled by the lagged root mean square return."""
 
+    def posterior_predictive(self, y, **kwargs):
+        f = self._weights
+        scale = np.sqrt(predictive_rollvar(_target(y), f, self.lag))
+        scale[scale == 0] = 1e8
+        burn = min(len(f), self.min_points)
+        scale[:burn] = 1
+        mean = np.ones_like(scale)
+        mean[:burn] = 0
+        return mean, scale
+
+
+class RollingCovariance(_Rolling):
+    """Pair a mean model with a rolling cross-moment matrix."""
+
+    def __init__(self, base_model, phi=0.95, phi_frac_cover=0.95, min_points=10,
+                 lag=0, diagonalize=False, reg_corr=1):
+        super().__init__(phi, phi_frac_cover, min_points, lag)
+        self.base_model = base_model
+        self.diagonalize = diagonalize
+        self.reg_corr = reg_corr
+
+    def view(self, **kwargs):
+        self.base_model.view(**kwargs)
+
+    def estimate(self, y, x=None, t=None, z=None, msidx=None, **kwargs):
+        self.base_model.estimate(y=y, x=x, t=t, z=z, msidx=msidx)
+        return self
+
+    def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
+        if not len(y):
+            return np.zeros_like(y), self._risk(y, self.reg_corr)
+        mean, _ = self.base_model.posterior_predictive(
+            y=y, x=x, t=t, z=z, msidx=msidx, is_live=is_live)
+        return mean, self._risk(y, self.reg_corr)
+
+
+class RollingInverseMultivariateVolatility(_Rolling):
+    """Inverse volatility with optional correlation adjustment."""
+
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
+                 lag=0, diagonalize=False, corr_mult=1):
+        super().__init__(phi, phi_frac_cover, min_points, lag)
+        self.diagonalize = diagonalize
+        self.corr_mult = corr_mult
+
+    def posterior_predictive(self, y, **kwargs):
+        return np.ones_like(y), self._risk(y, self.corr_mult, inverse=True)
+
+
+class RollingVarianceLinearRegression(RollingVariance):
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, intercept=True):
+        super().__init__(LinearRegression(intercept, min_points=51), phi, phi_frac_cover)
+
+
+class RollingVarianceStateModel(RollingVariance):
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
+                 zero_states=None, use_var=False):
+        model = StateModel(min_points, zero_states, use_var)
+        super().__init__(model, phi, phi_frac_cover, min_points)
+
+
+class RollingVarianceEnsembleStateModel(RollingVariance):
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
+                 model_weights=None, use_var=False, base_models=None):
+        model = EnsembleStateModel(model_weights, min_points, use_var, base_models)
+        super().__init__(model, phi, phi_frac_cover, min_points)
 
 
 class RollingPrecisionWeightedMean(BaseModel):
     """Exponentially weighted mean with observation-specific inverse variance.
 
     ``phi`` discounts mean observations; ``var_phi`` discounts squared returns.
-    For each observation s, v_s includes y_s (the post's covariance-first update).
+    For each observation s, v_s includes y_s.
     The filtered mean is sum(phi**age * y_s / v_s) / sum(phi**age / v_s).
     Both outputs are shifted by 1 + lag, so row t uses data through t-1-lag.
     Variances are uncentered second moments, assuming small expected returns.
 
-    Accepts (n,) or (n, d), preserving shape and treating columns independently.
+    Accepts one target with shape (n,) or (n, 1).
     Returns observation variance, not uncertainty in the estimated mean.
     ``use_var=False`` returns unit variances but still precision-weights the mean.
     ``var_floor`` is a positive floor in squared-return units.
     """
 
-    def __init__(self, phi = 0.95, var_phi = 0.95, phi_frac_cover = 0.95,
-                 reversion = False, min_points = 10, side = None,
-                 use_var = True, lag = 0, var_floor = 1e-12):
+    def __init__(self, phi=0.95, var_phi=0.95, phi_frac_cover=0.95,
+                 reversion=False, min_points=10, side=None,
+                 use_var=True, lag=0, var_floor=1e-12):
         for name, value in (("phi", phi), ("var_phi", var_phi),
                             ("phi_frac_cover", phi_frac_cover)):
             if not np.isfinite(value) or not 0 < value < 1:
@@ -228,43 +286,25 @@ class RollingPrecisionWeightedMean(BaseModel):
         self.var_floor = var_floor
 
     def estimate(self, **kwargs):
-        pass
+        return self
 
-    def posterior_predictive(self, y, is_live = False, **kwargs):
-        if y.ndim == 2:
-            assert y.shape[1] == 1, "y must contain a single target for a RollingVariance model"
-            y = y[:, 0]    
-
-        y = np.asarray(y, dtype=float)
-        if y.ndim not in (1, 2) or not np.all(np.isfinite(y)):
-            raise ValueError("y must be a finite array with shape (n,) or (n, d)")
+    def posterior_predictive(self, y, is_live=False, **kwargs):
+        y = _target(y)
+        if not np.all(np.isfinite(y)):
+            raise ValueError("Expected finite returns")
         m, v = np.zeros_like(y), np.ones_like(y)
         if y.size == 0:
             return m, v
-        values = y[:, None] if y.ndim == 1 else y
-
-        def make_filter(phi):
-            k_f = np.log(1-self.phi_frac_cover) / np.log(phi) - 1
-            return (1-phi) * np.power(phi, np.arange(max(1, int(k_f)+1)))
-
-        f = make_filter(self.phi)
-        vf = make_filter(self.var_phi)
-        # Normalize startup mass so an incomplete window does not imply low risk.
-        mass = apply_filter_matrix(np.ones((len(values), 1)), vf)
-        variance = apply_filter_matrix(values * values, vf) / mass
-        variance = np.maximum(variance, self.var_floor)
-        # The common floor multiplier cancels from the ratio and bounds weights.
+        f = _kernel(self.phi, self.phi_frac_cover)
+        vf = _kernel(self.var_phi, self.phi_frac_cover)
+        mass = _filter(np.ones_like(y), vf)
+        variance = np.maximum(rollvar(y, vf) / mass, self.var_floor)
         precision = self.var_floor / variance
-        denominator = apply_filter_matrix(precision, f)
-        filtered_mean = apply_filter_matrix(precision * values, f) / denominator
-
+        filtered = _filter(precision * y, f) / _filter(precision, f)
+        m = _shift(filtered, self.lag, 0.)
+        if self.use_var:
+            v = _shift(variance, self.lag, 1.)
         shift = 1 + self.lag
-        if shift < len(values):
-            means = filtered_mean[:-shift]
-            variances = variance[:-shift]
-            m[shift:] = means[:, 0] if y.ndim == 1 else means
-            if self.use_var:
-                v[shift:] = variances[:, 0] if y.ndim == 1 else variances
         if self.reversion:
             m *= -1
         if self.side is not None:
@@ -273,258 +313,11 @@ class RollingPrecisionWeightedMean(BaseModel):
         burn = max(shift, self.min_points + self.lag)
         m[:burn] = 0
         v[:burn] = 1
-        if is_live and len(values) < max(f.size, vf.size) + self.lag:
-            print('Data is not enough for live. Return zero weight...')
+        if is_live and len(y) < max(f.size, vf.size) + self.lag:
             m[:] = 0
 
         return m, v
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-class RollingInverseVolatility(BaseModel):
-    def __init__(self, 
-                 phi = 0.95,  
-                 phi_frac_cover = 0.95,
-                 min_points = 10,
-                 lag = 0
-                ):
-        self.phi = phi
-        self.phi_frac_cover = min(phi_frac_cover, 0.9999)
-        self.min_points = min_points
-        self.use_m2 = False
-        self.lag = lag # lag to consider observations only up to self.lag days 
-        self.mu = 0
-        self.scale = 1e8
-
-    def view(self, plot = False, **kwargs):
-        pass
-
-    def estimate(self, y = None, x = None, t = None, z = None, msidx = None, **kwargs):   
-        '''
-        estimate without penalizing with varying variance...
-        we can add that but maybe it's too much unjustified complexity        
-        '''
-
-        # compute roll variance for y
-        if y.ndim == 2:
-            assert y.shape[1] == 1, "y must contain a single target for a RollingVariance model"
-            y = y[:, 0]  
-        if y.size > 50:
-            self.mu = np.abs(np.mean(y))
-            self.scale = np.mean(y)
-
-
-
-    def posterior_predictive(self, y = None, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
-        '''
-        x: numpy (m, p) array
-        '''            
-        if y.ndim == 2:
-            assert y.shape[1] == 1, "y must contain a single target for a RollingVariance model"
-            y = y[:, 0]          
-        if y.size != 0:
-            # create filter
-            k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-            f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-            v = predictive_rollvar(y, f, lag = self.lag)
-            scale = np.sqrt(v)
-            scale[scale == 0] = 1e8
-            # burn some observations
-            if is_live and y.size < f.size:
-                print('Data is not enough for live. Return zero weight...')
-            # m[:f.size] = 0
-            scale[:min(f.size,self.min_points)] = 1
-            mu = np.ones_like(y)
-            mu[:min(f.size,self.min_points)] = 0
-            
-            # return scale, scale*scale
-            return mu, scale
-            #return self.mu*scale/self.scale, scale*scale
-        else:
-            return np.zeros_like(y), np.ones_like(y)
-
-
-
-
-class RollingCovariance(BaseModel):
-    def __init__(self, 
-                 base_model:BaseModel,
-                 phi = 0.95,  
-                 phi_frac_cover = 0.95,
-                 min_points = 10,
-                 lag = 0,
-                 diagonalize = False,
-                 reg_corr = 1
-
-                ):
-        self.phi = phi
-        self.phi_frac_cover = min(phi_frac_cover, 0.9999)
-        self.min_points = min_points
-        self.base_model = base_model
-        self.lag = lag
-        self.diagonalize = diagonalize
-        self.reg_corr = reg_corr
-
-        try:
-            if self.base_model.min_points != self.min_points:
-                print('Warning: setting min_points in RollingVariance different than in base_model')
-        except:
-            pass 
-    
-    def view(self, plot = False, **kwargs):
-        self.base_model.view(plot = plot)
-
-    def estimate(self, y = None, x = None, t = None, z = None, msidx = None, **kwargs):   
-        '''
-        estimate without penalizing with varying variance...
-        we can add that but maybe it's too much unjustified complexity        
-        '''
-        self.base_model.estimate(y = y, x = x, t = t, z = z, msidx = msidx)
-
-    def posterior_predictive(self, y = None, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
-        '''
-        x: numpy (m, p) array
-        '''            
-        if y.shape[0] != 0:
-            m, _ = self.base_model.posterior_predictive(y = y, x = x, t = t, z = z, msidx = msidx) 
-            
-            # create filter
-            k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-            f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-            cov = predictive_rollcov(y, f, lag = self.lag)
-            if self.diagonalize:
-                cov = diagonalize_covs(cov)
-            # v[v == 0] = 1e8
-            # burn some observations
-            if is_live and y.size < f.size:
-                print('Data is not enough for live. Return zero weight...')
-            # m[:f.size] = 0
-            cov[:min(f.size,self.min_points)] = np.eye(y.shape[1])
-
-            std = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))   # (n, d)
-            std[std < 1e-10] = 1e-10
-            scales = np.zeros_like(cov)
-            idx = np.arange(cov.shape[1])
-            scales[:, idx, idx] = std
-            denom = std[:, :, None] * std[:, None, :]   # (n, d, d)
-            R = cov / denom
-            R *= self.reg_corr
-            # make sure these entries are one
-            R[:, idx, idx] = 1.0
-
-
-            return m, scales@R@scales
-
-        else:
-            return np.zeros_like(y), np.repeat(np.eye(y.shape[1])[None, :, :], y.shape[0], axis=0)
-
-
-
-class RollingInverseMultivariateVolatility(BaseModel):
-    def __init__(self, 
-                 phi = 0.95,  
-                 phi_frac_cover = 0.95,
-                 min_points = 10,
-                 lag = 0,
-                 diagonalize = False,
-                 corr_mult = 1
-                ):
-        self.phi = phi
-        self.phi_frac_cover = min(phi_frac_cover, 0.9999)
-        self.min_points = min_points
-        self.lag = lag
-        self.diagonalize = diagonalize
-        self.use_m2 = False
-        self.corr_mult = corr_mult
-    
-    def view(self, plot = False, **kwargs):
-        pass
-
-    def estimate(self, y = None, x = None, t = None, z = None, msidx = None, **kwargs):   
-        '''
-        estimate without penalizing with varying variance...
-        we can add that but maybe it's too much unjustified complexity        
-        '''
-        pass
-
-    def posterior_predictive(self, y = None, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
-        '''
-        x: numpy (m, p) array
-        '''            
-        if y.shape[0] != 0:
-            
-            # create filter
-            k_f = np.log(1-self.phi_frac_cover)/np.log(self.phi) - 1
-            f = (1-self.phi)*np.power(self.phi, np.arange(int(k_f)+1))
-            cov = predictive_rollcov(y, f, lag = self.lag)
-            # burn some observations
-            if is_live and y.size < f.size:
-                print('Data is not enough for live. Return zero weight...')
-            # m[:f.size] = 0
-
-
-            # print(np.diagonal(cov, axis1=1, axis2=2))
-            # view of all diagonal entries: shape (n, p)
-            # tmp = cov[:, np.arange(cov.shape[1]), np.arange(cov.shape[1])]
-            # replace zeros with 1
-            #tmp[tmp == 0] = 1
-            #print(np.diagonal(cov, axis1=1, axis2=2))
-            #print(sdfsdf)
-            cov[:min(f.size,self.min_points)] = np.eye(y.shape[1])
-            if self.diagonalize:
-                cov = diagonalize_covs(cov)
-            # extract correlation and scales
-
-            std = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))   # (n, d)
-            scales = np.zeros_like(cov)
-            idx = np.arange(cov.shape[1])
-            scales[:, idx, idx] = std
-            denom = std[:, :, None] * std[:, None, :]   # (n, d, d)
-            # denom[denom == 0] = 1e8
-            # cov[cov == 0] = 1e8
-            R = cov / denom
-            R *= self.corr_mult
-            R[:, idx, idx] = 1.0
-            # we should output SR -> when inverted gives S^{-1} R^{-1}
-            return np.ones_like(y), scales@R
-
-        else:
-            return np.zeros_like(y), np.repeat(np.eye(y.shape[1])[None, :, :], y.shape[0], axis=0)
-
-
-
-
-
-class RollingVarianceLinearRegression(RollingVariance):
-    def __init__(self, phi = 0.95, phi_frac_cover = 0.95, intercept = True):
-        from .to_check.lr import LinRegr
-        super().__init__(LinRegr(intercept = intercept), phi = phi, phi_frac_cover = phi_frac_cover)
-
-class RollingVarianceStateModel(RollingVariance):
-    def __init__(self, phi = 0.95, phi_frac_cover = 0.95, min_points = 10, zero_states = None, use_var = False):
-        super().__init__(StateModel(min_points = min_points, zero_states = zero_states, use_var = use_var), phi = phi, phi_frac_cover = phi_frac_cover, min_points = min_points)
-
-
-class RollingVarianceEnsembleStateModel(RollingVariance):
-    def __init__(self, phi = 0.95, phi_frac_cover = 0.95, min_points = 10, model_weights = None, use_var = False, base_models = None):
-        super().__init__(EnsembleStateModel(model_weights = model_weights, min_points = min_points, use_var = use_var, base_models = base_models), phi = phi, phi_frac_cover = phi_frac_cover, min_points = min_points)
 
 # Compatibility with existing callers and saved model references.
 RollVarEnsembleStateModel = RollingVarianceEnsembleStateModel
@@ -536,5 +329,3 @@ RollInvVol = RollingInverseVolatility
 RollMean = RollingMean
 RollCov = RollingCovariance
 RollVar = RollingVariance
-
-__all__ = ['RollingVarianceEnsembleStateModel', 'RollingVarianceStateModel', 'RollingVarianceLinearRegression', 'RollingPrecisionWeightedMean', 'RollingInverseMultivariateVolatility', 'RollingInverseVolatility', 'RollingMean', 'RollingCovariance', 'RollingVariance', 'RollVarEnsembleStateModel', 'RollVarStateModel', 'RollVarLinRegr', 'RollVarMean', 'RollInvMultiVol', 'RollInvVol', 'RollMean', 'RollCov', 'RollVar', 'apply_filter_vector', 'apply_filter_matrix', 'apply_filter_tensor', 'rollvar', 'rollmean', 'rollcov', 'predictive_rollvar', 'predictive_rollcov', 'predictive_rollmean', 'diagonalize_covs']

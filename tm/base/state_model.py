@@ -35,7 +35,7 @@ class StateModel(BaseModel):
         self.zero_states = tuple(() if zero_states is None else zero_states)
         self.use_var = use_var
         self.var_floor = var_floor
-        
+
         self.states_distribution = {}
         self.default_mean, self.default_var = 0, 1
         self.w_norm = self.p = 1
@@ -157,11 +157,11 @@ class ThresholdStateModel(BaseModel):
     def view(self, plot=False, **kwargs):
         self.state_model.view(plot=plot, **kwargs)
 
-    def estimate(self, y, x, **kwargs):
+    def estimate(self, y, x, z=None, **kwargs):
         self.state_model.estimate(y, _vector(x, 'x', True) > self.th, **kwargs)
         return self
 
-    def posterior_predictive(self, x, **kwargs):
+    def posterior_predictive(self, x, z=None, **kwargs):
         return self.state_model.posterior_predictive(_vector(x, 'x', True) > self.th, **kwargs)
 
 
