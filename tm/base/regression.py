@@ -9,16 +9,25 @@ from .base import BaseModel
 class ConstantRegression(BaseModel):
     """Intercept-only Gaussian baseline with the historical short-sample fallback."""
 
+    var_floor = 1e-12
+
+    def __init__(self, var_floor=1e-12):
+        if not np.isfinite(var_floor) or var_floor <= 0:
+            raise ValueError("Invalid variance floor")
+        self.var_floor = var_floor
+
     def estimate(self, y, **kwargs):
         values = np.asarray(y, dtype=float)
         if values.ndim == 2 and values.shape[1] == 1:
             values = values[:, 0]
         if values.ndim != 1 or not np.isfinite(values).all():
             raise ValueError("Expected one finite target")
-        self.m, self.v = (values.mean(), values.var()) if len(values) > 10 else (0., 1e10)
+        self.m, self.v = (values.mean(), max(values.var(), self.var_floor)) if len(values) > 10 else (0., 1e10)
         return self
 
     def posterior_predictive(self, y, **kwargs):
+        if not hasattr(self, "m"):
+            raise RuntimeError("Fit before predicting")
         return np.full((len(y), 1), self.m), np.full((len(y), 1, 1), self.v)
 
     def view(self, **kwargs):
@@ -28,7 +37,12 @@ class ConstantRegression(BaseModel):
 class LinearRegression(BaseModel):
     """Least squares with a constant residual variance and optional intercept."""
 
-    def __init__(self, intercept=True, min_points=1):
+    var_floor = 1e-12
+
+    def __init__(self, intercept=True, min_points=1, var_floor=1e-12):
+        if min_points < 1 or not np.isfinite(var_floor) or var_floor <= 0:
+            raise ValueError("Invalid minimum observations or variance floor")
+        self.var_floor = var_floor
         self.intercept = intercept
         self.min_points = min_points
 
@@ -49,10 +63,12 @@ class LinearRegression(BaseModel):
             self.w, self.v = np.zeros(design.shape[1]), 1.
         else:
             self.w = np.linalg.lstsq(design, target, rcond=None)[0]
-            self.v = max(float(np.var(target - design @ self.w)), 1e-12)
+            self.v = max(float(np.var(target - design @ self.w)), self.var_floor)
         return self
 
     def posterior_predictive(self, x, **kwargs):
+        if not hasattr(self, "w"):
+            raise RuntimeError("Fit before predicting")
         mean = self._design(x) @ self.w
         return mean, np.full(len(mean), self.v)
 

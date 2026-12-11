@@ -1,6 +1,7 @@
 """Conditional state means and probability mixtures of state models."""
 import copy
 import numpy as np
+import pandas as pd
 from .base import BaseModel
 
 
@@ -10,6 +11,8 @@ def _vector(value, name, numeric=False):
         value = value[:, 0]
     if value.ndim != 1:
         raise ValueError(f'{name} must have shape (n,) or (n, 1)')
+    if pd.isna(value).any():
+        raise ValueError(f"{name} cannot contain missing values")
     if numeric or np.issubdtype(value.dtype, np.number):
         if not np.isfinite(value).all():
             raise ValueError(f'{name} must contain finite values')
@@ -22,11 +25,12 @@ class StateModel(BaseModel):
     With use_var=True, positive relative variances precision-weight the mean.
     The returned variance is the unweighted mean squared deviation around that
     fitted mean, floored at var_floor; it is not uncertainty in the mean.
-    Unseen, suppressed, and undersampled states return (0, 1).
+    Unseen, suppressed, and undersampled states use the configurable fallback (0, 1) by default.
     """
 
     def __init__(self, min_points=10, zero_states=None, use_var=False,
-                 var_floor=1e-6):
+                 var_floor=1e-6, shrinkage=0., min_effective_points=0.,
+                 fallback_mean=0., fallback_var=1.):
         if isinstance(min_points, bool) or not isinstance(min_points, (int, np.integer)) or min_points < 1:
             raise ValueError('min_points must be a positive integer')
         if not np.isfinite(var_floor) or var_floor <= 0:
@@ -37,8 +41,19 @@ class StateModel(BaseModel):
         self.var_floor = var_floor
 
         self.states_distribution = {}
-        self.default_mean, self.default_var = 0, 1
+        if (not np.isfinite([shrinkage, min_effective_points, fallback_mean, fallback_var]).all()
+                or shrinkage < 0 or min_effective_points < 0 or fallback_var <= 0):
+            raise ValueError("Invalid state shrinkage, effective count or fallback")
+        self.default_mean, self.default_var = fallback_mean, fallback_var
+        self.shrinkage, self.min_effective_points = shrinkage, min_effective_points
+        self._fitted = False
         self.w_norm = self.p = 1
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.__dict__.setdefault("_fitted", bool(self.states_distribution))
+        self.__dict__.setdefault("shrinkage", 0.)
+        self.__dict__.setdefault("min_effective_points", 0.)
 
     def view(self, plot=False, **kwargs):
         print('** State Model **')
@@ -61,13 +76,21 @@ class StateModel(BaseModel):
             if state not in self.zero_states and len(values) >= self.min_points:
                 relative = variances[z == state]
                 weights = relative.min() / relative
-                m = float(np.sum(values * (weights / weights.sum())))
-                v = max(float(np.mean((values - m) ** 2)), self.var_floor)
+                weights /= weights.sum()
+                effective = 1. / (weights @ weights)
+                if effective >= self.min_effective_points:
+                    m = float(weights @ values)
+                    if self.shrinkage:
+                        m += self.shrinkage / (effective + self.shrinkage) * (y.mean() - m)
+                    v = max(float(np.mean((values - m) ** 2)), self.var_floor)
             distributions[state] = {'m': m, 'v': v}
         self.states_distribution = distributions
+        self._fitted = True
         return self
 
     def posterior_predictive(self, z, **kwargs):
+        if not self._fitted:
+            raise RuntimeError('Fit the state model before predicting')
         z = _vector(z, 'z')
         m = np.full(len(z), self.default_mean, dtype=float)
         v = np.full(len(z), self.default_var, dtype=float)

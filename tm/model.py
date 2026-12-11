@@ -1,84 +1,16 @@
-from __future__ import annotations
+"""Single-strategy fitting, prediction and allocation."""
+import copy
+import pickle
 
 import numpy as np
-import pandas as pd
-import pickle
-import matplotlib.pyplot as plt
-from abc import ABC, abstractmethod
-from typing import List, Union, Dict
-import copy
-import tqdm
-import time
-from tm.base import BaseModel
-from tm.allocation import Allocation, Optimal
-from tm.transforms.abstract import Transforms
-from tm.containers import Data, Dataset
-# from tm.workflows import cvbt_path
-from tm.constants import *
-from tm.workflows import cvbt_path
-    # Model class
-# a model is a set of operations: transform, probabilistic modelling and allocation strategy
 
-
-# auxiliar
-
-def compute_oos_statistics(sw_signed:bool, dataset:Dataset, modelset:ModelSet, k_folds:int = 2, seq_path:bool = False, burn_fraction:float = 0.1, min_burn_points:int = 3, **kwargs):
-    
-    MIN_POINTS_OOS = 50
-    out = dict(zip(dataset.keys(), [{'mean':1, 'std':1, 'var':1, 'n':1}]*len(dataset.keys())))
-
-    if sw_signed:
-        # compute strategies OOS
-        modelset._aux_inner_cv = False # set to None
-        dataset_ = cvbt_path(
-                    dataset = dataset.copy(), 
-                    modelset = modelset.copy(),
-                    k_folds = k_folds, 
-                    seq_path = seq_path, 
-                    start_fold = 0, 
-                    burn_fraction = burn_fraction, 
-                    min_burn_points = min_burn_points
-                    )     
-        # to simplify output
-        # not taking into account correlations (to much complication, not feasible for some dataset)
-        out = {}
-        for k, data in dataset_.items():
-            if data.n > MIN_POINTS_OOS:
-                out[k] = {'mean':np.mean(data.s), 'std':np.std(data.s), 'var':np.var(data.s), 'n':data.n}
-            else:
-                out[k] = {'mean':0, 'std':1, 'var':1, 'n':data.n}
-    return out
-
-
-def compute_sw(dataset:Dataset, oos_stats:dict, sw_method:str, sw_signed:bool, sw:dict, sw_clip_quantile:float):
-    # compute strategy weights
-    for k, _ in dataset.items():
-        if k in oos_stats:                
-            # adjust sign
-            if sw_signed:
-                sw[k] *= max(np.sign(oos_stats[k]['mean']),0)
-            # compute pw from oos statistics
-            if sw_method == 'k':
-                sw[k] *= oos_stats[k]['k']
-            elif sw_method == 'sr':
-                sw[k] = max(oos_stats[k]['mean'],0)/(oos_stats[k]['std']+1e-8)
-            elif sw_method == 'iv':
-                sw[k] /= (oos_stats[k]['std']+1e-8)
-            elif sw_method == 'g':
-                sw[k] = max(oos_stats[k]['mean'],0)/(oos_stats[k]['var']+1e-8)
-        else:
-            sw[k] = 0
-    # clip, normalize
-    tmp = np.array(list(sw.values()))
-    # if not equal weight, clip because of k variation
-    # clipping is needed in order not to have a single strategy with very low vol and returns to dominate...
-    quantile = np.quantile(tmp, sw_clip_quantile, axis = 0, method = 'closest_observation')
-    # clip weights
-    tmp = np.clip(tmp, -quantile, quantile)        
-    s = np.sum(tmp)
-    if s!=0:
-        tmp /= s
-    return dict(zip(list(sw.keys()), tmp))
+from .base import BaseModel
+from .allocation import Allocation, Optimal
+from .transforms import Transforms
+from .containers import Data
+from .constants import Y_LIVE_VALUE, T_LIVE_VALUE
+from .model_set import ModelSet, compute_oos_statistics
+from .allocation.portfolio import compute_sw
 
 
 def ema(x, alpha=0):
@@ -108,6 +40,8 @@ class Model:
         if not self.allocation: self.allocation = Optimal()
         if hasattr(self.base_model, 'use_M'):
             self.allocation.set_use_M(use_M = self.base_model.use_M)
+        if not 0 <= performance_alpha <= 1:
+            raise ValueError("Invalid performance_alpha")
         self.performance_alpha = performance_alpha
         self.needed_columns = None
         self._is_estimated = False
@@ -117,6 +51,8 @@ class Model:
         return self.allocation.k
 
     def set_k(self, k):
+        if not np.isfinite(k) or k <= 0:
+            raise ValueError("k must be positive and finite")
         self.allocation.k = k
 
     def set_external_multiplier(self, v):
@@ -124,8 +60,8 @@ class Model:
 
     @property
     def leverage_scale(self):
-        return self.allocation.leverage_scale 
-    
+        return self.allocation.leverage_scale
+
     def copy(self):
         return copy.deepcopy(self)
 
@@ -145,20 +81,20 @@ class Model:
         self.base_model.view(plot = plot)
         print()
         self.transforms.view()
-        print() 
+        print()
         self.allocation.view()
         print()
         print()
 
     def estimate_transforms(self, data:Data):
         self.transforms.estimate(data)
-        
+
     def transform(self, data:Data):
         return self.transforms.transform(data)
 
     def estimate_base_model(self, data:Data):
         self.base_model.estimate(**data.as_dict())
-        
+
     def estimate_allocation(self, data:Data):
         # get predictive distribution on training data to get a measure of weight variation
         mu, cov = self.base_model.posterior_predictive(**data.as_dict())
@@ -169,21 +105,20 @@ class Model:
             cov = cov.reshape((cov.size, 1, 1))
         # put back in the original scale
         mu, cov = self.transforms.scale_back_moments(mu, cov)
-        self.allocation.estimate(mu, cov)  
+        self.allocation.estimate(mu, cov)
 
-    def estimate(self, data:Data):        
-        
-        if not data.empty:
-            # store data columns to check and filter on evaluation and live
-            self.needed_columns = data.columns
-            # estimate transforms
-            self.estimate_transforms(data)
-            # apply to training data
-            transformed_data = self.transform(data)        
-            # the arguments passed are like model.estimate(y, x, z, t, msidx) 
-            self.estimate_base_model(transformed_data)
-            self.estimate_allocation(transformed_data)
-            self._is_estimated = True
+    def estimate(self, data:Data):
+
+        if data.empty:
+            raise ValueError("Empty training data")
+        self._is_estimated = False
+        self.needed_columns = data.columns
+        self.estimate_transforms(data)
+        transformed = self.transform(data)
+        self.estimate_base_model(transformed)
+        self.estimate_allocation(transformed)
+        self._is_estimated = True
+        return self
 
     def _weights(self, data, live=False):
         if not self._is_estimated or data.empty:
@@ -209,11 +144,14 @@ class Model:
         w = np.asarray(self.allocation.get_weight(mu, cov), dtype=float).copy()
         if w.shape != aligned.y.shape:
             raise ValueError("Expected one weight per row and target")
+        if live and not np.isfinite(w[-1]).all():
+            raise ValueError("Unavailable live position")
         if self.performance_alpha:
-            past = np.einsum("ij,ij->i", w[:-1], aligned.y[:-1])
-            gate = ema(past, alpha=self.performance_alpha) > 0
-            w[0] = 0
-            w[1:] *= gate[:, None]
+            for segment in np.split(np.arange(data.n), data.msidx_start[1:]):
+                past = np.einsum("ij,ij->i", w[segment[:-1]], aligned.y[segment[:-1]])
+                gate = ema(past, alpha=self.performance_alpha) > 0
+                w[segment[0]] = 0
+                w[segment[1:]] *= gate[:, None]
         return w
 
     def evaluate(self, data):
@@ -222,6 +160,7 @@ class Model:
         w = self._weights(data)
         data.s[:] = np.einsum("ij,ij->i", w, data.y)
         data.w[:] = w
+        data.evaluated[:] = True
         return data
 
     def live(self, data, **kwargs):
@@ -230,204 +169,3 @@ class Model:
     def save(self, filepath):
         with open(filepath, 'wb') as f:
             pickle.dump(self, f, pickle.HIGHEST_PROTOCOL)
-
-
-# change the name later...
-class ModelSet(dict):
-    def __init__(
-                    self, 
-                    model:Model = None, 
-                    models_map:List = None,                      
-                    sw_clip_quantile = 0.8,
-                    sw_method = 'k', # ['k', 'sr', 'eq'], # k and sharpe have theoretical justification, equal weight for simplicity
-                    sw_signed = True, # ws signed if makes money on inner cv
-                    inner_cv_params = {'k_folds':2, 'seq_path':False, 'burn_fraction':0.1, 'min_burn_points':3},
-
-                    ):
-        assert sw_method in ['k', 'sr', 'eq', 'iv', 'g'], "unknown sw_method"
-        self.model = model        
-        self.models_map = models_map 
-        self.sw_clip_quantile = sw_clip_quantile
-        self.sw_method = sw_method
-        self.sw_signed = sw_signed
-        if self.sw_method in ['sr', 'iv', 'g'] and not self.sw_signed:
-            print('Warning: inner cv will be activated because sw_signed is turned off but needed for sw_method')  
-            self.sw_signed = True      
-        self.inner_cv_params = inner_cv_params
-        # after a model is run this variable stores the dataset 
-        # that was used to estimate the model!    
-
-        self.estimation_dataset = None
-        self._aux_inner_cv = True
-        self.sw = None
-
-    def copy(self):
-        return copy.deepcopy(self)
-
-    def view(self, plot = False, **kwargs):
-        print()
-        print("******* ModelSet *******")
-        print()
-        print('Model weights')        
-        plt.plot(np.array(list(self.sw.values())))
-        plt.show()
-
-        for k, v in self.sw.items():
-            print(k, v)
-
-        print()
-        for k, m in self.items():
-            print()
-            print(f"-> For key {k}")
-            m.view(plot = plot)
-        print("*************************")
-
-
-    def add(self, key:str, model:Model = None):
-        assert self.model is None, "setting a model on a key when master model is defined"
-        assert self.models_map is None, "setting a model on a key when master models map is defined"
-        if key not in self:
-            self[key] = model
-        else:
-            print(f'Warning: a model was already set for key {key}')
-
-
-    def estimate(self, dataset:Dataset, store_details:bool = True):                
-        
-        assert isinstance(dataset, Dataset), "ModelSet can only be used with a Dataset object"
-        
-        # estimate ensemble_model, may do nestec cv here
-        # self.sw = {}
-
-        # initialize
-        self.sw = dict(zip(dataset.keys(), np.ones(len(dataset.keys()), dtype = np.float64)))
-        oos_stats = dict(zip(dataset.keys(), [{'mean':1, 'std':1, 'var':1, 'n':1}]*len(dataset.keys())))
-        if self._aux_inner_cv:
-            tmp_modelset = self.copy()
-            tmp_modelset._aux_inner_cv = False # set to None
-            oos_stats = compute_oos_statistics(self.sw_signed, dataset, tmp_modelset, **self.inner_cv_params)
-        # estimate models
-        if self.models_map:
-            # check if data keys are covered
-            covered_keys = []
-            for e in self.models_map: covered_keys += e.get('apply_to', [])
-            covered_keys = list(set(covered_keys))
-            for k, _ in dataset.items(): assert k in covered_keys, "not all elements in dataset assigned to a master_model"
-            for elem in self.models_map:
-                apply_to = elem.get('apply_to')
-                #print('apply_to: ', apply_to)
-                model = elem.get('model')
-
-                data = None
-                for k, data_ in dataset.items():
-                    if k in apply_to:
-                        # copy the master model
-                        k_model = model.copy()
-                        k_model.estimate_transforms(data_)                
-                        k_model.needed_columns = data_.columns
-                                                    
-                        # transforms
-                        transformed_data_ = k_model.transform(data_)                                
-                        if not data: 
-                            data = transformed_data_
-                        else:
-                            data.stack(transformed_data_, allow_both_empty = True)
-                        # add to key
-                        self[k] = k_model
-
-                if not data.empty: #raise Exception('data is empty. should not happen')
-                    # estimate master model
-                    model.needed_columns = data.columns                
-                    # estimate master model
-                    model.estimate_base_model(data)            
-
-                    # set base models and estimate allocation
-                    for k, data in dataset.items():
-                        if k in apply_to:
-                            self[k].needed_columns = model.needed_columns
-                            # need to redo here the operations                                
-                            self[k].set_base_model(model.base_model)
-                            self[k]._is_estimated = True # is estimated!
-                            # set the global one (even if not estimated yet...)
-                            self[k].set_allocation(model.allocation)
-                            # estimate allocation for each one
-                            self[k].estimate_allocation(self[k].transform(data))
-
-        elif self.model:
-            # if a master model is present, apply transforms, stack the data, and estimate it
-            data = None
-            for k, data_ in dataset.items():
-                # copy the master model
-                k_model = self.model.copy()
-                k_model.estimate_transforms(data_)                
-                # transforms
-                k_model.needed_columns = data_.columns
-                transformed_data_ = k_model.transform(data_)                                
-                if not data: 
-                    data = transformed_data_
-                else:
-                    data.stack(transformed_data_, allow_both_empty = True)
-                # add to key
-                self[k] = k_model
-
-            if not data.empty: #raise Exception('data is empty. should not happen')
-                # estimate master model
-                self.model.needed_columns = data.columns
-                self.model.estimate_base_model(data)            
-
-                # set base models and estimate allocation
-                for k, data in dataset.items():
-                    self[k].needed_columns = self.model.needed_columns
-                    # need to redo here the operations                                
-                    self[k].set_base_model(self.model.base_model)
-                    self[k]._is_estimated = True # is estimated!
-                    # set the global one (even if not estimated yet...)
-                    self[k].set_allocation(self.model.allocation)
-                    # estimate allocation for each one
-                    self[k].estimate_allocation(self[k].transform(data))
-
-        else:
-            #print('aqui')
-            for k, data in dataset.items():
-                assert k in self, "dataset contains a key that is not defined in ModelSet. Exit.."
-                self[k].estimate(data)  
-        # add k to oos_stats to make code simpler
-        for k, _ in self.items(): oos_stats[k]['k'] = self[k].k
-        self.sw = compute_sw(dataset, oos_stats, self.sw_method, self.sw_signed, self.sw, self.sw_clip_quantile)
-        # when we train a final model we can store the dataset that was used to estimate the
-        # model. If future checks are needed we can just run inference again with it!
-        if store_details:
-            self.estimation_dataset = copy.deepcopy(dataset)
-
-    def evaluate(self, dataset:Dataset):
-        # dataset_dict is a dict of dataset
-        #n = float(len(self.sw))
-        #nk = 0.
-        for k, data in dataset.items():
-            self[k].evaluate(data)   
-        # set portfolio weight on dataset                
-        for k, data in dataset.items():
-            data.sw[:] = self.sw.get(k, 0)
-        return dataset
-
-    def live(self, dataset:Dataset):
-        # to be used in a live setting
-        out = {}
-        for k, data in dataset.items():
-            assert k in self, "dataset contains a key that is not defined in ModelSet. Exit.."                        
-            out.update({k: {'w':self[k].live(data), 'w_cols':data.w_cols}})
-
-        # set portfolio weight on dataset                
-        for k, _ in dataset.items():
-            out[k].update({"sw": self.sw.get(k, 0)})
-
-        return out
-
-
-    def save(self, filepath):
-        with open(filepath, 'wb') as f:
-            pickle.dump(self, f, pickle.HIGHEST_PROTOCOL)
-
-
-if __name__ == '__main__':
-    pass

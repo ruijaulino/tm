@@ -7,7 +7,7 @@ import numpy as np
 import tqdm
 
 from tm.containers import Data, Dataset
-from tm.post_process import Paths
+from tm.evaluation import Paths
 
 if TYPE_CHECKING:
     from tm.model import Model, ModelSet
@@ -46,16 +46,24 @@ def cvbt_path(
     seed=None,
 ) -> Union[Data, Dataset]:
     """Evaluate in place using all other folds by default. Set seq_path=True for walk-forward splits."""
-    if not 0 <= start_fold < k_folds:
+    if not isinstance(k_folds, (int, np.integer)) or k_folds < 2:
+        raise ValueError("Invalid fold count")
+    if not isinstance(start_fold, (int, np.integer)) or not 0 <= start_fold < k_folds:
         raise ValueError("Invalid start_fold")
-    if min_burn_points < 0 or not 0 <= burn_fraction <= 1:
+    if not isinstance(min_burn_points, (int, np.integer)) or min_burn_points < 0 or not 0 <= burn_fraction <= 1:
         raise ValueError("Invalid burn parameters")
     if not isinstance(gap, (int, np.integer)) or gap < 0:
         raise ValueError("gap must be a nonnegative integer")
-    rng = np.random.default_rng(seed)
+    sequence = seed if isinstance(seed, np.random.SeedSequence) else np.random.SeedSequence(seed)
+    outer, inner = sequence.spawn(2)
+    rng = np.random.default_rng(outer)
+    inner_seeds = inner.spawn(k_folds)
     dataset.split_ts(k_folds)
     if seq_path and not use_remaining_folds_on_seq_path:
         start_fold = max(1, start_fold)
+
+    for series in ([dataset] if isinstance(dataset, Data) else dataset.values()):
+        series.reset_results()
 
     for fold in range(start_fold, k_folds):
         train, test = dataset.split(
@@ -71,11 +79,15 @@ def cvbt_path(
                 train[key] = _trim_training(train[key], test[key], bounds, gap, fold, key)
 
         fitted = copy.deepcopy(modelset)
+        if hasattr(fitted, "inner_cv_params"):
+            fitted.inner_cv_params.setdefault("seed", inner_seeds[fold])
         fitted.estimate(train)
         if view_after_estimate:
             fitted.view(plot=plot)
         # Test slices share their output arrays with the original dataset.
         fitted.evaluate(test)
+        for series in ([test] if isinstance(test, Data) else test.values()):
+            series.evaluated[:] = True
     return dataset
 
 
@@ -94,9 +106,13 @@ def cvbt(
     gap: int = 0,
     seed=None,
 ) -> Paths:
-    """Run independent paths using all other folds by default. The seed controls outer trimming."""
+    """Run independent paths using all other folds by default. Seeds cover outer and inner splits."""
+    if not isinstance(n_paths, (int, np.integer)) or n_paths < 1:
+        raise ValueError("n_paths must be positive")
     paths = Paths()
-    for path_seed in tqdm.tqdm(np.random.SeedSequence(seed).spawn(n_paths)):
+    children = np.random.SeedSequence(seed).spawn(n_paths + 1)
+    paths.bootstrap_seed = children[-1]
+    for path_seed in tqdm.tqdm(children[:-1]):
         paths.add(cvbt_path(
             dataset=dataset.copy(), modelset=modelset, k_folds=k_folds,
             seq_path=seq_path,

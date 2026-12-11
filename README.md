@@ -69,7 +69,7 @@ paths = tm.cvbt(
 )
 
 # Four equal folds. The first 100 rows are training only.
-result = paths[0]["data"].to_df().loc[dates[100]:]
+result = paths[0]["data"].to_df().query("valid")
 print(result[["y1", "w_y1", "s"]].head())
 print(f"Mean daily strategy return: {result['s'].mean():.4%}")
 ```
@@ -121,7 +121,7 @@ paths = tm.cvbt(
 # Each contribution is the strategy return times its portfolio allocation.
 contributions = pd.DataFrame(index=dates[100:])
 for key, strategy in paths[0].items():
-    result = strategy.to_df().loc[dates[100]:]
+    result = strategy.to_df().query("valid")
     contributions[key] = result["s"] * result["sw"]
 
 portfolio = contributions.sum(axis=1, min_count=len(signals))
@@ -134,8 +134,58 @@ The allocation `sw` scales the whole strategy. The asset position `w_y1` is alre
 ## Backtest settings
 
 - **Default validation** (`seq_path=False`) evaluates every fold and trains on the remaining folds, which can include later observations. Both examples explicitly use `seq_path=True` for walk-forward validation. This skips the first fold and trains only on earlier observations when `use_remaining_folds_on_seq_path=False`.
-- **Training windows** restart evaluation history at each fold. Rolling models may need additional warm-up rows. Both examples exclude the initial training fold. Adjust the cutoff for other sample sizes, fold counts or starting folds.
-- **Random trimming** is disabled in the examples. Set both burn parameters above zero to trim training windows. Use `seed=42` to reproduce outer trimming across paths. Estimators and inner validation may have separate random state.
+- **Training windows** restart evaluation history at each fold. Rolling models may need additional warm-up rows. Both examples exclude the initial training fold. Use the returned `valid` mask to select evaluated rows for any fold count.
+- **Random trimming** is disabled in the examples. Set both burn parameters above zero to trim training windows. Use `seed=42` to reproduce outer trimming, nested splits and the default reporting bootstrap. An explicit inner or reporting seed overrides its derived seed. Custom estimators must manage their own randomness.
 - **Gap** excludes additional observations per series after trimming. For example, `gap=5` removes the five retained training observations nearest each side of the test window.
-- **Results** from `cvbt` are copies. Each path is a dataset keyed by strategy name, or by `"data"` for a single strategy. `cvbt_path` writes into its input. Skipped rows retain their previous values.
+- **Results** from `cvbt` are copies. Each path is a dataset keyed by strategy name, or by `"data"` for a single strategy. `cvbt_path` writes into its input. Each run clears prior results. Skipped rows have `evaluated=False`. Evaluated rows with finite returns and positions have `valid=True`, including genuine zero positions.
 - **Fees** are excluded from both examples. In post-processing, `pct_fee=0.001` means 10 basis points. Sequential fees use absolute changes in positions and exempt the first row. Otherwise the fee applies to gross exposure on each row.
+
+## Portfolio reports
+
+Continue from the ensemble example. Both reporting methods return one column per path. Use
+`view=False` for numerical results without plots. Date bounds are inclusive and apply to
+output dates after resampling. Fees are calculated before the date filter, retaining
+turnover from the previous observation.
+
+```python
+net = paths.portfolio_post_process(
+    pct_fee=0.001, seq_fees=True, net_assets=True,
+    resample_to=None, view=False, seed=42,
+)
+print(paths.summary)
+print(paths.validation)
+report = paths.reports[0]
+print(pd.concat([report["gross"], report["net"], report["fees"]],
+                axis=1, keys=["gross", "net", "fees"]).head())
+```
+
+- Each strategy's traded position is its asset weight multiplied by its strategy allocation and the portfolio multiplier. Sequential fees apply to changes in that position, including allocation changes. The first observation has no entry fee. Nonsequential fees apply to gross exposure.
+- By default each strategy trades separately. Enable `net_assets=True` only if identical target labels identify the same instrument across strategies. Netting requires one common fee rate. Otherwise a dictionary can set rates by strategy.
+- On different calendars, the last positions and allocations carry forward with zero new return until the next observation. Include explicit zero positions to close a strategy. Gross exposure sums absolute positions and net exposure sums signed positions. Resampled returns and costs are additive. Exposures are end-of-bin snapshots.
+- `paths.post_process(key="value", view=False)` selects one strategy before portfolio allocation. Both methods update `paths.summary` and `paths.validation`. Portfolio reporting additionally stores one dictionary per path in `paths.reports`.
+- `tm.validate_strategy` reports the worst path's annualized Sharpe, evaluated sample size, moving-block percentile interval, usable draw count and Gaussian tail approximation. The decision compares the fitted probability below zero with `alpha / alpha_n`. The interval uses unadjusted `alpha`. Very small tail probabilities depend heavily on the normal approximation. Undefined or insufficient samples do not pass. `tm.valid_strategy` retains the boolean API.
+
+## Fitting and allocation
+
+Shared models align features by training name before pooling. They require matching input sets and target order. Per-series transforms and allocation scales are fitted independently. The pooled fit does not modify the supplied datasets.
+
+| Setting | Behavior |
+| --- | --- |
+| `ModelSet(min_points_oos=51)` | Warn and exclude signed strategies with fewer evaluated inner observations. Inspect `oos_stats` after fitting. |
+| `sw_method` | `eq` equal, `k` proportional to allocation scale, `sr` positive Sharpe, `iv` inverse volatility, `g` positive mean divided by variance. Positive scores are quantile-capped and normalized. An all-zero portfolio remains in cash. |
+| `sw_signed` | Screen out nonpositive inner means. The `sr`, `iv` and `g` methods always enable the screen. Set `inner_cv_params={"seq_path": True}` for chronological inner folds. |
+| `Optimal(var_floor=1e-12, regularization=0, min_k=1e-10)` | Floor the risk diagonal, then add diagonal regularization. Multivariate solves discard singular values below the larger of the floor and 1e-12 times the largest singular value. A near-zero leverage scale uses unit normalization. |
+| `model.set_external_multiplier(value)` | Scale positions before the absolute limit and rounding. A zero multiplier disables exposure. |
+| `StateModel(shrinkage=0, min_effective_points=0)` | Optionally shrink state means toward the training mean using the effective observation count. Unknown, suppressed or insufficient states use `fallback_mean=0` and `fallback_var=1`. Missing states raise an error. |
+
+The default `k` portfolio score partly offsets the within-strategy division by `k`.
+Choose `eq` to preserve the relative effect of that scaling. Both historical and live
+predictions restart rolling history and the performance filter at changes in `msidx`.
+The low-level rolling helpers accept `msidx=` as a keyword. Inverse-volatility
+estimators return a risk scaling matrix for allocation, which can be nonsymmetric.
+Other covariance wrappers estimate uncentered cross moments.
+
+Refitting clears learned clipping and centering values. Changes to scaling, sequence
+boundaries, portfolio turnover and evaluated rows can change historical results.
+Re-run earlier studies before comparing them. Load only trusted serialized models.
+Older datasets without evaluation masks should be evaluated again before reporting.

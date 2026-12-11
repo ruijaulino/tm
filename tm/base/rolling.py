@@ -3,10 +3,67 @@
 Variance/covariance helpers estimate uncentered moments, not centered variance.
 Legacy class names remain aliases for compatibility.
 """
+from functools import wraps
+from inspect import signature
+
 import numpy as np
 from .base import BaseModel
 from .regression import LinearRegression
 from .state_model import StateModel, EnsembleStateModel
+
+
+def _segments(msidx, n):
+    if msidx is None:
+        return [slice(0, n)]
+    ids = np.asarray(msidx)
+    if ids.shape != (n,):
+        raise ValueError("Expected one sequence identifier per row")
+    bounds = np.r_[0, np.flatnonzero(ids[1:] != ids[:-1]) + 1, n]
+    return [slice(a, b) for a, b in zip(bounds, bounds[1:])]
+
+
+def _per_sequence(method):
+    """Restart prediction state at each contiguous sequence boundary."""
+    sig = signature(method)
+
+    @wraps(method)
+    def predict(self, *args, **kwargs):
+        bound = sig.bind(self, *args, **kwargs)
+        fields = dict(bound.arguments)
+        fields.pop("self")
+        fields.update(fields.pop("kwargs", {}))
+        n = len(fields["y"])
+        segments = _segments(fields.get("msidx"), n)
+        if len(segments) == 1:
+            return method(self, *args, **kwargs)
+        predictions = []
+        for segment in segments:
+            batch = fields.copy()
+            for key in ("y", "x", "z", "t", "msidx", "v"):
+                if batch.get(key) is not None:
+                    batch[key] = batch[key][segment]
+            batch["is_live"] = fields.get("is_live", False) and segment.stop == n
+            predictions.append(method(self, **batch))
+        return tuple(np.concatenate(parts) for parts in zip(*predictions))
+    return predict
+
+
+def _validate_window(phi, coverage, min_points, lag):
+    if not 0 < phi < 1 or not 0 < coverage < 1:
+        raise ValueError("Decay and coverage must be between zero and one")
+    for value in (min_points, lag):
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 0:
+            raise ValueError("min_points and lag must be nonnegative integers")
+
+
+def _segmented_filter(function):
+    @wraps(function)
+    def apply(y, f, *args, msidx=None, **kwargs):
+        if msidx is None:
+            return function(y, f, *args, **kwargs)
+        return np.concatenate([function(y[segment], f, *args, **kwargs)
+                               for segment in _segments(msidx, len(y))])
+    return apply
 
 
 def _filter(values, f):
@@ -25,16 +82,19 @@ def _filter(values, f):
 apply_filter_vector = apply_filter_matrix = apply_filter_tensor = _filter
 
 
+@_segmented_filter
 def rollvar(y, f):
     """Filtered uncentered second moment, assuming a zero mean."""
     y = np.asarray(y, dtype=float)
     return _filter(y * y, f)
 
 
+@_segmented_filter
 def rollmean(y, f):
     return _filter(y, f)
 
 
+@_segmented_filter
 def rollcov(y, f):
     """Filtered uncentered cross moment, assuming a zero mean."""
     y = np.asarray(y, dtype=float)
@@ -52,10 +112,12 @@ def _shift(values, lag, initial):
     return result
 
 
+@_segmented_filter
 def predictive_rollvar(y, f, lag=0):
     return _shift(rollvar(y, f), lag, 1.0)
 
 
+@_segmented_filter
 def predictive_rollcov(y, f, lag=0):
     c = rollcov(y, f)
     c = _shift(c, lag, np.eye(c.shape[1]))
@@ -64,6 +126,7 @@ def predictive_rollcov(y, f, lag=0):
     return c
 
 
+@_segmented_filter
 def predictive_rollmean(y, f, lag=0):
     return _shift(rollmean(y, f), lag, 0.0)
 
@@ -93,6 +156,7 @@ class _Rolling(BaseModel):
     """Common decay, warm-up and lag settings for rolling predictions."""
 
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
+        _validate_window(phi, phi_frac_cover, min_points, lag)
         self.phi = phi
         self.phi_frac_cover = min(phi_frac_cover, 0.9999)
         self.min_points = min_points
@@ -109,7 +173,7 @@ class _Rolling(BaseModel):
         """Scale only off-diagonals. Inverse volatility uses D R instead of D R D."""
         f = self._weights
         cov = predictive_rollcov(y, f, self.lag)
-        cov[:min(len(f), self.min_points)] = np.eye(y.shape[1])
+        cov[:self.min_points + self.lag] = np.eye(y.shape[1])
         if self.diagonalize:
             cov = diagonalize_covs(cov)
         elif multiplier != 1:
@@ -131,6 +195,7 @@ class RollingMean(_Rolling):
         self.side = side
         self.use_var = use_var
 
+    @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         f = self._weights
         mean = predictive_rollmean(y, f, self.lag)
@@ -138,7 +203,7 @@ class RollingMean(_Rolling):
             mean *= -1
         if self.side is not None:
             mean[mean * self.side < 0] = 0
-        mean[:min(len(f), self.min_points)] = 0
+        mean[:self.min_points + self.lag] = 0
         if mean.ndim == 1:
             return mean, np.ones_like(mean)
         # Model allocation expects one covariance matrix per observation.
@@ -159,11 +224,15 @@ class RollingVariance(_Rolling):
     def estimate(self, y, x=None, t=None, z=None, msidx=None, **kwargs):
         values = _target(y)
         f = self._weights
-        v = rollvar(values, f) if len(values) > len(f) else np.ones_like(values)
+        v = np.ones_like(values)
+        for segment in _segments(msidx, len(values)):
+            if len(values[segment]) > len(f):
+                v[segment] = rollvar(values[segment], f)
         v[v == 0] = 1e8
         self.base_model.estimate(y=values, x=x, t=t, z=z, msidx=msidx, v=v)
         return self
 
+    @_per_sequence
     def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
         values = _target(y)
         if not len(values):
@@ -173,18 +242,19 @@ class RollingVariance(_Rolling):
         v[v == 0] = 1e8
         mean, _ = self.base_model.posterior_predictive(
             y=values[:, None], x=x, t=t, z=z, msidx=msidx, v=v, is_live=is_live)
-        v[:min(len(f), self.min_points)] = 1
+        v[:self.min_points + self.lag] = 1
         return mean, v
 
 
 class RollingInverseVolatility(_Rolling):
     """Unit signal scaled by the lagged root mean square return."""
 
+    @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         f = self._weights
         scale = np.sqrt(predictive_rollvar(_target(y), f, self.lag))
         scale[scale == 0] = 1e8
-        burn = min(len(f), self.min_points)
+        burn = self.min_points + self.lag
         scale[:burn] = 1
         mean = np.ones_like(scale)
         mean[:burn] = 0
@@ -199,6 +269,8 @@ class RollingCovariance(_Rolling):
         super().__init__(phi, phi_frac_cover, min_points, lag)
         self.base_model = base_model
         self.diagonalize = diagonalize
+        if not 0 <= reg_corr <= 1:
+            raise ValueError("reg_corr must be in [0, 1]")
         self.reg_corr = reg_corr
 
     def view(self, **kwargs):
@@ -208,6 +280,7 @@ class RollingCovariance(_Rolling):
         self.base_model.estimate(y=y, x=x, t=t, z=z, msidx=msidx)
         return self
 
+    @_per_sequence
     def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
         if not len(y):
             return np.zeros_like(y), self._risk(y, self.reg_corr)
@@ -223,10 +296,15 @@ class RollingInverseMultivariateVolatility(_Rolling):
                  lag=0, diagonalize=False, corr_mult=1):
         super().__init__(phi, phi_frac_cover, min_points, lag)
         self.diagonalize = diagonalize
+        if not 0 <= corr_mult <= 1:
+            raise ValueError("corr_mult must be in [0, 1]")
         self.corr_mult = corr_mult
 
+    @_per_sequence
     def posterior_predictive(self, y, **kwargs):
-        return np.ones_like(y), self._risk(y, self.corr_mult, inverse=True)
+        mean = np.ones_like(y, dtype=float)
+        mean[:self.min_points + self.lag] = 0
+        return mean, self._risk(y, self.corr_mult, inverse=True)
 
 
 class RollingVarianceLinearRegression(RollingVariance):
@@ -275,6 +353,7 @@ class RollingPrecisionWeightedMean(BaseModel):
                 raise ValueError(f"{name} must be a nonnegative integer")
         if not np.isfinite(var_floor) or var_floor <= 0:
             raise ValueError("var_floor must be finite and positive")
+        _validate_window(phi, phi_frac_cover, min_points, lag)
         self.phi = phi
         self.phi_frac_cover = phi_frac_cover
         self.reversion = reversion
@@ -288,6 +367,7 @@ class RollingPrecisionWeightedMean(BaseModel):
     def estimate(self, **kwargs):
         return self
 
+    @_per_sequence
     def posterior_predictive(self, y, is_live=False, **kwargs):
         y = _target(y)
         if not np.all(np.isfinite(y)):
@@ -313,8 +393,7 @@ class RollingPrecisionWeightedMean(BaseModel):
         burn = max(shift, self.min_points + self.lag)
         m[:burn] = 0
         v[:burn] = 1
-        if is_live and len(y) < max(f.size, vf.size) + self.lag:
-            m[:] = 0
+
 
         return m, v
 

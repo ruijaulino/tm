@@ -1,0 +1,86 @@
+"""Seedable Sharpe diagnostics. Returns must already include fees."""
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.stats import norm
+
+from .metrics import performance_summary
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    accepted: bool
+    path: object
+    n: int
+    sharpe: float
+    interval: tuple
+    probability_below_zero: float
+    adjusted_alpha: float
+    valid_draws: int
+    block_size: int
+    method: str = "Moving blocks, worst path, Gaussian tail approximation"
+
+
+def block_bootstrap_sharpe(s, n_boot=1000, block_size=10, seed=None):
+    """Sample contiguous blocks. Undefined replicates are marked NaN."""
+    values = np.asarray(s, dtype=float)
+    if values.ndim != 1 or not np.isfinite(values).all():
+        raise ValueError("Expected a finite return vector")
+    n = len(values)
+    if not 1 <= block_size <= n or n_boot < 1:
+        raise ValueError("Invalid block length or draw count")
+    rng = np.random.default_rng(seed)
+    result = np.full(n_boot, np.nan)
+    blocks = (n + block_size - 1) // block_size
+    batch = max(1, 1000000 // n)
+    for i in range(0, n_boot, batch):
+        size = min(batch, n_boot - i)
+        starts = rng.integers(0, n - block_size + 1, (size, blocks))
+        idx = (starts[..., None] + np.arange(block_size)).reshape(size, -1)[:, :n]
+        draws = values[idx]
+        std = draws.std(axis=1)
+        std[np.ptp(draws, axis=1) == 0] = 0.
+        np.divide(draws.mean(axis=1), std, out=result[i:i+size], where=std > 0)
+    return result
+
+
+def bootstrap_sharpe(s, n_boot=1000, seed=None):
+    return block_bootstrap_sharpe(s, n_boot, 1, seed)
+
+
+def validate_strategy(s, n_boot=1000, sr_mult=np.sqrt(250), alpha=0.05, alpha_n=1000,
+                      pct_fee=0, block_size=20, view=False, seed=None):
+    """Report an unadjusted percentile interval and a multiplicity-adjusted decision."""
+    import pandas as pd
+    frame = pd.DataFrame(s)
+    if not 0 < alpha < 1 or alpha_n < 1 or n_boot < 2 or block_size < 1:
+        raise ValueError("Invalid bootstrap parameters")
+    stats = performance_summary(frame, sr_mult, view=False)
+    ratios = stats["sharpe"]
+    key = ratios[ratios.isna()].index[0] if ratios.isna().any() else ratios.idxmin()
+    values = frame[key].dropna().to_numpy()
+    samples = np.array([])
+    if np.isfinite(ratios[key]) and len(values) >= block_size:
+        samples = sr_mult * block_bootstrap_sharpe(values, n_boot, block_size, seed)
+        samples = samples[np.isfinite(samples)]
+    p = np.nan
+    ci = (np.nan, np.nan)
+    if len(samples) >= 2:
+        ci = tuple(np.quantile(samples, [alpha / 2, 1 - alpha / 2]))
+        if samples.std() > 0 and np.ptp(samples) > 0:
+            p = float(norm.cdf(0, loc=samples.mean(), scale=samples.std()))
+    result = ValidationResult(bool(p < alpha / alpha_n), key, len(values), ratios[key],
+                              ci, p, alpha / alpha_n, len(samples), block_size)
+    if view:
+        print(result)
+        if len(samples):
+            from .plots import plot_bootstrap
+            plot_bootstrap(samples)
+    return result
+
+
+def valid_strategy(*args, **kwargs):
+    """Compatibility wrapper returning only the decision."""
+    if len(args) < 8:
+        kwargs.setdefault("view", True)
+    return validate_strategy(*args, **kwargs).accepted

@@ -1,6 +1,5 @@
-
 from abc import ABC, abstractmethod
-import matplotlib.pyplot as plt
+
 import numpy as np
 
 
@@ -46,93 +45,89 @@ def soft(m, v, c, b):
 
 
 class Optimal(Allocation):
-    def __init__(self, clip_quantile=0.99, k_std = 3, diagonal=False, use_M=False, max_w = 1., demean=False, w_precision = 0.0001):
-        self.clip_quantile = clip_quantile
-        self.k_std = k_std
-        self.diagonal = diagonal
-        self.demean = demean
-        self.w_precision = w_precision
-        self.use_M = use_M
-        self.max_w = max_w        
-        self.w_mean = None
-        self.quantiles = None
-        self.k = 1
-        self.external_multiplier = 1
-        self.leverage_scale = 1
-        self.aux_mult = 1
+    """Solve risk-adjusted positions, then apply fitted scaling and position limits."""
 
+    def __init__(self, clip_quantile=0.99, k_std=3, diagonal=False, use_M=False,
+                 max_w=1., demean=False, w_precision=0.0001, var_floor=1e-12,
+                 regularization=0., min_k=1e-10):
+        if not 0 <= clip_quantile <= 1 or not np.isfinite(regularization) or regularization < 0:
+            raise ValueError("Invalid quantile or regularization")
+        if not all(np.isfinite(v) and v > 0 for v in (k_std, max_w, w_precision, var_floor, min_k)):
+            raise ValueError("Scale, limit, precision and floors must be finite and positive")
+        self.clip_quantile, self.k_std = clip_quantile, k_std
+        self.diagonal, self.use_M, self.demean = diagonal, use_M, demean
+        self.max_w, self.w_precision = max_w, w_precision
+        self.var_floor, self.regularization, self.min_k = var_floor, regularization, min_k
+        self.external_multiplier = 1.
+        self._reset()
 
-    def set_use_M(self, use_M = True):
-        self.use_M = use_M
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self.__dict__.setdefault("var_floor", 1e-12)
+        self.__dict__.setdefault("regularization", 0.)
+        self.__dict__.setdefault("min_k", 1e-10)
+        if self.k < self.min_k:
+            self.k = 1.
+
+    def _reset(self):
+        self.k = self.leverage_scale = 1.
+        self.quantiles = self.w_mean = None
+
+    def set_external_multiplier(self, value):
+        if not np.isfinite(value):
+            raise ValueError("Multiplier must be finite")
+        self.external_multiplier = value
 
     def view(self):
-        print('k: ', self.k)
-        print('Weight mean: ', self.w_mean)
-        print('external multiplier: ', self.external_multiplier)
-        print('leverage scale: ', self.leverage_scale)
+        print(f"k={self.k}, mean={self.w_mean}, multiplier={self.external_multiplier}, "
+              f"leverage scale={self.leverage_scale}")
 
-    def estimate(self, mu, cov, **kwargs):                
-        # make sure inputs make sense
-        # calculate quantiles to clip weights later
-        self.k = 1. # make sure it is 1
-        if mu.size > 50:        
-            w = self.get_weight(mu, cov, live=False, in_estimate = True)            
-            self.quantiles = np.quantile(np.abs(w), self.clip_quantile, axis = 0, method = 'closest_observation')
-            # clip weights
-            w = np.clip(w, -self.quantiles, self.quantiles)
-            if self.demean:
-                self.w_mean = np.mean(w, axis = 0)
-            else:
-                self.w_mean = np.zeros(mu.shape[1])
-            # calculate leverage scale
-            l = np.abs(w).sum(axis=1)
-            self.leverage_scale = np.std(l)
-            self.k = self.k_std*self.leverage_scale
-            if self.k == 0: self.k = 1
-        else:
-            self.aux_mult = 0
-        
-    def get_weight(self, mu, cov, live=False, in_estimate=False, **kwargs):
-        assert mu.ndim == 2, "mu must be a matrix"
-        assert cov.ndim == 3, "cov must be a tensor"
-
+    def _raw(self, mu, cov):
+        mu, risk = np.asarray(mu, dtype=float), np.array(cov, dtype=float, copy=True)
+        if mu.ndim != 2 or risk.shape != (len(mu), mu.shape[1], mu.shape[1]):
+            raise ValueError("Expected (n, d) means and (n, d, d) risk matrices")
+        if not np.isfinite(mu).all() or not np.isfinite(risk).all():
+            raise ValueError("Predictions must be finite")
         if self.use_M:
-            M = cov + np.einsum('ni,nj->nij', mu, mu)
-        else:
-            M = cov
+            risk += mu[:, :, None] * mu[:, None, :]
+        idx = np.arange(mu.shape[1])
+        diagonal = risk[:, idx, idx]
+        if (diagonal < 0).any():
+            raise ValueError("Negative predicted variance")
+        diagonal = np.maximum(diagonal, self.var_floor) + self.regularization
+        if self.diagonal or mu.shape[1] == 1:
+            return mu / diagonal
+        risk[:, idx, idx] = diagonal
+        # A truncated SVD also supports nonsymmetric inverse-volatility risk matrices.
+        u, singular, vh = np.linalg.svd(risk, full_matrices=False)
+        cutoff = np.maximum(self.var_floor, singular[:, :1] * 1e-12)
+        inv = np.divide(1., singular, out=np.zeros_like(singular), where=singular >= cutoff)
+        projected = np.einsum("nji,nj->ni", u, mu)
+        return np.einsum("nji,nj->ni", vh, projected * inv)
 
-        if self.diagonal:
-            w = mu / np.diagonal(M, axis1=1, axis2=2)
-        else:
-            w = np.linalg.solve(M, mu[..., None])[..., 0]
-            
+    def estimate(self, mu, cov, **kwargs):
+        self._reset()
+        w = self._raw(mu, cov)
+        if len(w) > 50:
+            self.quantiles = np.quantile(abs(w), self.clip_quantile, axis=0,
+                                         method="closest_observation")
+            w = np.clip(w, -self.quantiles, self.quantiles)
+            self.w_mean = w.mean(axis=0) if self.demean else np.zeros(w.shape[1])
+            self.leverage_scale = np.std(abs(w - self.w_mean).sum(axis=1))
+            k = self.k_std * self.leverage_scale
+            self.k = k if k >= self.min_k else 1.
+        return self
+
+    def get_weight(self, mu, cov, live=False, in_estimate=False, **kwargs):
+        w = self._raw(mu, cov)
+        if in_estimate:
+            return w
         if self.quantiles is not None:
-            # clip weights
-            w = np.clip(w, -self.quantiles, self.quantiles)            
-
+            w = np.clip(w, -self.quantiles, self.quantiles)
         if self.w_mean is not None:
             w -= self.w_mean
-        w /= self.k
-
-        if not in_estimate:
-            # need to clip again because master k
-            w = np.clip(w, -self.max_w, self.max_w)            
-
+        if not np.isfinite(self.k) or self.k < self.min_k:
+            raise ValueError("Invalid allocation scale")
+        w = np.clip(w * (self.external_multiplier / self.k), -self.max_w, self.max_w)
         w = np.trunc(w / self.w_precision) * self.w_precision
-
-        if not live:
-            return w   
-        else:
-            return w[-1]
-
-if __name__ == '__main__':
-    np.random.seed(0)
-    mu = np.random.normal(0, 1, (5, 2))
-    cov = np.ones((5,1,1))
-    cov = np.zeros((5,2,2))
-    cov[:,np.arange(cov.shape[1]), np.arange(cov.shape[1])] = 1
-    
-    opt = Optimal()
-    out = opt.get_weight(mu, cov)
-    print(out)
-    print()
+        return w[-1] if live else w
