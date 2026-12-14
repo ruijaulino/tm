@@ -82,12 +82,23 @@ class Optimal(Allocation):
         print(f"k={self.k}, mean={self.w_mean}, multiplier={self.external_multiplier}, "
               f"leverage scale={self.leverage_scale}")
 
-    def _raw(self, mu, cov):
+    def _raw(self, mu, cov, risk_kind):
         mu, risk = np.asarray(mu, dtype=float), np.array(cov, dtype=float, copy=True)
         if mu.ndim != 2 or risk.shape != (len(mu), mu.shape[1], mu.shape[1]):
             raise ValueError("Expected (n, d) means and (n, d, d) risk matrices")
         if not np.isfinite(mu).all() or not np.isfinite(risk).all():
             raise ValueError("Predictions must be finite")
+        if risk_kind not in {"covariance", "scaling"}:
+            raise ValueError("Unknown risk matrix kind")
+        if risk_kind == "covariance" and mu.shape[1] > 1:
+            scale = np.max(np.abs(risk), axis=(1, 2))
+            tolerance = 64 * np.finfo(float).eps * mu.shape[1] * scale
+            transposed = risk.transpose(0, 2, 1)
+            if np.any(np.max(abs(risk - transposed), axis=(1, 2)) > tolerance):
+                raise ValueError("Predicted covariance must be symmetric")
+            risk = 0.5 * risk + 0.5 * transposed
+            if np.any(np.linalg.eigvalsh(risk)[:, 0] < -tolerance):
+                raise ValueError("Predicted covariance must be positive semidefinite")
         if self.use_M:
             risk += mu[:, :, None] * mu[:, None, :]
         idx = np.arange(mu.shape[1])
@@ -105,9 +116,9 @@ class Optimal(Allocation):
         projected = np.einsum("nji,nj->ni", u, mu)
         return np.einsum("nji,nj->ni", vh, projected * inv)
 
-    def estimate(self, mu, cov, **kwargs):
+    def estimate(self, mu, cov, risk_kind="covariance", **kwargs):
+        w = self._raw(mu, cov, risk_kind)
         self._reset()
-        w = self._raw(mu, cov)
         if len(w) > 50:
             self.quantiles = np.quantile(abs(w), self.clip_quantile, axis=0,
                                          method="closest_observation")
@@ -118,8 +129,8 @@ class Optimal(Allocation):
             self.k = k if k >= self.min_k else 1.
         return self
 
-    def get_weight(self, mu, cov, live=False, in_estimate=False, **kwargs):
-        w = self._raw(mu, cov)
+    def get_weight(self, mu, cov, live=False, in_estimate=False, risk_kind="covariance", **kwargs):
+        w = self._raw(mu, cov, risk_kind)
         if in_estimate:
             return w
         if self.quantiles is not None:

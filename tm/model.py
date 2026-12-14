@@ -105,7 +105,12 @@ class Model:
             cov = cov.reshape((cov.size, 1, 1))
         # put back in the original scale
         mu, cov = self.transforms.scale_back_moments(mu, cov)
-        self.allocation.estimate(mu, cov)
+        self.allocation.estimate(mu, cov, **self._risk_options())
+
+    def _risk_options(self):
+        if isinstance(self.allocation, Optimal):
+            return {"risk_kind": getattr(self.base_model, "risk_kind", "covariance")}
+        return {}
 
     def estimate(self, data:Data):
 
@@ -141,7 +146,7 @@ class Model:
         if cov.ndim == 1:
             cov = cov[:, None, None]
         mu, cov = self.transforms.scale_back_moments(mu, cov)
-        w = np.asarray(self.allocation.get_weight(mu, cov), dtype=float).copy()
+        w = np.asarray(self.allocation.get_weight(mu, cov, **self._risk_options()), dtype=float).copy()
         if w.shape != aligned.y.shape:
             raise ValueError("Expected one weight per row and target")
         if live and not np.isfinite(w[-1]).all():

@@ -19,6 +19,24 @@ def _observations(data):
     return pd.Series(data.s[valid], index=dates), weights, pd.Series(data.sw[valid], index=dates)
 
 
+def _asset_returns(dataset, index):
+    """Build one observed return per instrument and date on the reporting calendar."""
+    assets = {}
+    for key, data in dataset.items():
+        for column, values in zip(data.y_cols, data.y.T):
+            observed = pd.Series(values, index=data.index()).reindex(index)
+            if column in assets:
+                previous = assets[column]
+                overlap = previous.notna() & observed.notna()
+                agree = np.isclose(previous[overlap], observed[overlap], rtol=1e-10, atol=1e-12)
+                if not agree.all():
+                    date = observed[overlap].index[np.flatnonzero(~agree)[0]]
+                    raise ValueError(f"Conflicting returns for {column} on {date} in {key}")
+                observed = previous.combine_first(observed)
+            assets[column] = observed
+    return pd.DataFrame(assets, index=index)
+
+
 def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplier=1.,
                      normalize_sw=False, resample_to="B", net_assets=False,
                      start_date="", end_date=""):
@@ -57,6 +75,8 @@ def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplie
     exposure = pd.concat(positions, axis=1)
     if net_assets:
         exposure = exposure.T.groupby(level=1, sort=False).sum().T
+        prices = _asset_returns(dataset, exposure.index)
+        gross_return = (exposure * prices.fillna(0.)).sum(axis=1)
         fees -= calculate_fees(np.zeros(len(exposure)), exposure.values, seq_fees, pct_fee)
     report = {"returns": gross_return - fees, "fees": fees, "gross": exposure.abs().sum(axis=1),
               "net": exposure.sum(axis=1), "count": weights.ne(0).sum(axis=1),

@@ -71,6 +71,8 @@ class ModelSet(dict):
     def add(self, key, model=None):
         if self.model is not None or self.models_map is not None or key in self or model is None:
             raise ValueError("Each independent strategy requires a unique key and a model")
+        if any(existing is model for existing in self.values()):
+            raise ValueError("This model is already registered. Use model.copy() for another strategy.")
         self[key] = model
 
     def _fit_pool(self, master, keys, dataset):
@@ -116,6 +118,8 @@ class ModelSet(dict):
             self.clear()
         elif set(self) != set(dataset):
             raise ValueError("Model and dataset keys must match")
+        if groups is None and len({id(model) for model in self.values()}) != len(self):
+            raise ValueError("Independent strategies require distinct model instances")
         self.estimation_dataset = None
         options = dict(self.inner_cv_params)
         options.setdefault("min_points_oos", self.min_points_oos)

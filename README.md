@@ -160,7 +160,7 @@ print(pd.concat([report["gross"], report["net"], report["fees"]],
 ```
 
 - Each strategy's traded position is its asset weight multiplied by its strategy allocation and the portfolio multiplier. Sequential fees apply to changes in that position, including allocation changes. The first observation has no entry fee. Nonsequential fees apply to gross exposure.
-- By default each strategy trades separately. Enable `net_assets=True` only if identical target labels identify the same instrument across strategies. Netting requires one common fee rate. Otherwise a dictionary can set rates by strategy.
+- By default each strategy trades separately. With `net_assets=True`, identical target labels identify one instrument and use a common fee rate. Overlapping returns must agree. On each reporting date, every carried position in that instrument earns the same observed return. An instrument with no observation on that date earns zero.
 - On different calendars, the last positions and allocations carry forward with zero new return until the next observation. Include explicit zero positions to close a strategy. Gross exposure sums absolute positions and net exposure sums signed positions. Resampled returns and costs are additive. Exposures are end-of-bin snapshots.
 - `paths.post_process(key="value", view=False)` selects one strategy before portfolio allocation. Both methods update `paths.summary` and `paths.validation`. Portfolio reporting additionally stores one dictionary per path in `paths.reports`.
 - `tm.validate_strategy` reports the worst path's annualized Sharpe, evaluated sample size, moving-block percentile interval, usable draw count and Gaussian tail approximation. The decision compares the fitted probability below zero with `alpha / alpha_n`. The interval uses unadjusted `alpha`. Very small tail probabilities depend heavily on the normal approximation. Undefined or insufficient samples do not pass. `tm.valid_strategy` retains the boolean API.
@@ -168,6 +168,12 @@ print(pd.concat([report["gross"], report["net"], report["fees"]],
 ## Fitting and allocation
 
 Shared models align features by training name before pooling. They require matching input sets and target order. Per-series transforms and allocation scales are fitted independently. The pooled fit does not modify the supplied datasets.
+
+Each independent strategy requires its own model instance. Use `model.copy()` when registering the same configuration under another key.
+
+Bootstrap validation exposes `status`, `discarded_fraction` and `tail_upper_bound`. For acceptance, both the fitted tail probability and the one-sided binomial upper bound must fall below the adjusted threshold. The bound counts undefined draws as adverse. With the default threshold of 0.00005, even 1,000 favorable draws give insufficient resolution for acceptance. Inspect `status` to distinguish an inconclusive result from rejection.
+
+`Optimal` validates covariance predictions for symmetry and positive semidefiniteness before regularization. Estimators that intentionally return a general risk-scaling matrix declare `risk_kind = "scaling"`. Raw rolling covariance preserves small second moments after warm-up.
 
 | Setting | Behavior |
 | --- | --- |

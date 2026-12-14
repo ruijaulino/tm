@@ -120,10 +120,7 @@ def predictive_rollvar(y, f, lag=0):
 @_segmented_filter
 def predictive_rollcov(y, f, lag=0):
     c = rollcov(y, f)
-    c = _shift(c, lag, np.eye(c.shape[1]))
-    idx = np.arange(c.shape[1])
-    c[:, idx, idx] = np.where(c[:, idx, idx] < 1e-10, 1.0, c[:, idx, idx])
-    return c
+    return _shift(c, lag, np.eye(c.shape[1]))
 
 
 @_segmented_filter
@@ -181,7 +178,8 @@ class _Rolling(BaseModel):
             cov = diag + multiplier * (cov - diag)
         if inverse:
             std = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))
-            return cov / std[:, None, :]
+            divisor = std[:, None, :]
+            return np.divide(cov, divisor, out=np.zeros_like(cov), where=divisor > 0)
         return cov
 
 
@@ -290,6 +288,8 @@ class RollingCovariance(_Rolling):
 
 
 class RollingInverseMultivariateVolatility(_Rolling):
+    risk_kind = "scaling"
+
     """Inverse volatility with optional correlation adjustment."""
 
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,

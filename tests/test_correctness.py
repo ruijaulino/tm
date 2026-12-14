@@ -216,6 +216,9 @@ class EvaluationTests(unittest.TestCase):
         np.testing.assert_allclose(report["fees"].iloc[:3], [0., .012, 0.])
         np.testing.assert_allclose(report["net"], 0.)
         self.assertAlmostEqual(report["gross"].iloc[1], 1.6)
+        with self.assertRaisesRegex(ValueError, "Conflicting returns"):
+            portfolio_report(ds, .01, True, net_assets=True)
+        ds["b"].y[:] = ds["a"].y
         netted = portfolio_report(ds, .01, True, net_assets=True)
         np.testing.assert_allclose(netted["fees"], 0.)
         np.testing.assert_allclose(netted["gross"], 0.)

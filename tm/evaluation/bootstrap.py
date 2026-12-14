@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import norm
+from scipy.stats import beta, norm
 
 from .metrics import performance_summary
 
@@ -19,6 +19,9 @@ class ValidationResult:
     valid_draws: int
     block_size: int
     method: str = "Moving blocks, worst path, Gaussian tail approximation"
+    status: str = "inconclusive"
+    discarded_fraction: float = np.nan
+    tail_upper_bound: float = np.nan
 
 
 def block_bootstrap_sharpe(s, n_boot=1000, block_size=10, seed=None):
@@ -69,8 +72,21 @@ def validate_strategy(s, n_boot=1000, sr_mult=np.sqrt(250), alpha=0.05, alpha_n=
         ci = tuple(np.quantile(samples, [alpha / 2, 1 - alpha / 2]))
         if samples.std() > 0 and np.ptp(samples) > 0:
             p = float(norm.cdf(0, loc=samples.mean(), scale=samples.std()))
-    result = ValidationResult(bool(p < alpha / alpha_n), key, len(values), ratios[key],
-                              ci, p, alpha / alpha_n, len(samples), block_size)
+    threshold = alpha / alpha_n
+    discarded = n_boot - len(samples)
+    # Treat undefined draws as adverse for the empirical tail check. The
+    # one-sided Clopper-Pearson bound measures Monte Carlo sampling uncertainty.
+    adverse = discarded + np.count_nonzero(samples <= 0)
+    upper = 1. if adverse == n_boot else float(beta.ppf(1 - alpha, adverse + 1, n_boot - adverse))
+    status = "inconclusive"
+    if np.isfinite(p) and discarded / n_boot < threshold:
+        if p >= threshold:
+            status = "rejected"
+        elif upper < threshold:
+            status = "accepted"
+    result = ValidationResult(status == "accepted", key, len(values), ratios[key],
+                              ci, p, threshold, len(samples), block_size, status=status,
+                              discarded_fraction=discarded / n_boot, tail_upper_bound=upper)
     if view:
         print(result)
         if len(samples):
