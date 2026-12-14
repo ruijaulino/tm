@@ -6,9 +6,64 @@ import pandas as pd
 import tm
 from tm.base.rolling import predictive_rollcov
 from tm.evaluation.paths import portfolio_report
+from tm.transforms import ScaleTransform, Transforms
 
 
 class ReviewTests(unittest.TestCase):
+    def test_components_are_owned_by_each_strategy(self):
+        estimator = tm.base.LinearRegression()
+        allocation = tm.Optimal()
+        transforms = Transforms(x_transform=ScaleTransform())
+        group = tm.ModelSet(sw_method="eq", sw_signed=False)
+        ds = tm.Dataset()
+        x = np.arange(60.)
+        for key, sign, scale in (("a", 1, 1), ("b", -1, 3)):
+            group.add(key, tm.Model(estimator, transforms, allocation))
+            ds.add(key, pd.DataFrame({"y1": sign*x, "x1": scale*x},
+                                     index=pd.bdate_range("2020", periods=len(x))))
+        group.estimate(ds)
+        for key, sign, scale in (("a", 1, 1), ("b", -1, 3)):
+            member = group[key]
+            np.testing.assert_allclose(member.base_model.w[1], sign*x.std())
+            np.testing.assert_allclose(member.transforms.x_transform.scale, scale*x.std())
+        group["a"].set_external_multiplier(0.)
+        self.assertEqual(group["b"].allocation.external_multiplier, 1.)
+
+    def test_flat_asset_does_not_change_other_positions(self):
+        rng = np.random.default_rng(42)
+        y = rng.normal(0., .01, 160)
+        frame = pd.DataFrame({"y1": np.zeros_like(y), "y2": y},
+                             index=pd.bdate_range("2020", periods=len(y)))
+        def fit(columns):
+            data = tm.Data.from_df(frame[columns])
+            model = tm.Model(tm.base.RollingInverseMultivariateVolatility(),
+                             allocation=tm.Optimal(demean=True)).estimate(data)
+            model.evaluate(data)
+            return model, data
+        full, both = fit(["y1", "y2"])
+        single, one = fit(["y2"])
+        np.testing.assert_allclose(both.w[:, 0], 0.)
+        np.testing.assert_allclose(both.w[:, 1], one.w[:, 0], atol=1e-4)
+        self.assertAlmostEqual(full.k, single.k)
+        self.assertTrue(np.any(one.w != 0))
+        frame.loc[frame.index[-1], "y1"] = .01
+        frame.loc[frame.index[-1] + pd.offsets.BDay(), :] = tm.Y_LIVE_VALUE
+        self.assertGreater(full.live(tm.Data.from_df(frame))[0], 0.)
+
+    def test_inverse_volatility_rejects_target_scaling(self):
+        data = tm.Data.from_df(pd.DataFrame({"y1": np.arange(60.)},
+                                             index=pd.bdate_range("2020", periods=60)))
+        for estimator in (tm.base.RollingInverseVolatility(),
+                          tm.base.RollingInverseMultivariateVolatility()):
+            model = tm.Model(estimator, Transforms(y_transform=ScaleTransform()))
+            with self.assertRaisesRegex(ValueError, "target transform"):
+                model.estimate(data)
+            model.set_transforms(Transforms())
+            model.estimate(data)
+            model.set_transforms(Transforms(y_transform=ScaleTransform()))
+            with self.assertRaisesRegex(ValueError, "target transform"):
+                model.evaluate(data)
+
     def test_covariance_scales_after_warmup(self):
         for value in (0., 9e-6, 1.1e-5):
             y = np.tile([value, -2 * value], (8, 1))

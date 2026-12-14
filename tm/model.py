@@ -33,11 +33,9 @@ def ema(x, alpha=0):
 class Model:
 
     def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_alpha=0):
-        self.base_model = base_model
-        self.transforms = transforms
-        if not self.transforms: self.transforms = Transforms()
-        self.allocation = allocation
-        if not self.allocation: self.allocation = Optimal()
+        self.base_model = copy.deepcopy(base_model)
+        self.transforms = Transforms() if transforms is None else copy.deepcopy(transforms)
+        self.allocation = Optimal() if allocation is None else copy.deepcopy(allocation)
         if hasattr(self.base_model, 'use_M'):
             self.allocation.set_use_M(use_M = self.base_model.use_M)
         if not 0 <= performance_alpha <= 1:
@@ -87,9 +85,16 @@ class Model:
         print()
 
     def estimate_transforms(self, data:Data):
+        self._validate_target_transform()
         self.transforms.estimate(data)
 
+    def _validate_target_transform(self):
+        if (getattr(self.base_model, "risk_kind", "covariance") == "scaling"
+                and self.transforms.y_transform is not None):
+            raise ValueError("Risk-scaling models require returns in their original units. Remove the target transform.")
+
     def transform(self, data:Data):
+        self._validate_target_transform()
         return self.transforms.transform(data)
 
     def estimate_base_model(self, data:Data):
@@ -105,11 +110,14 @@ class Model:
             cov = cov.reshape((cov.size, 1, 1))
         # put back in the original scale
         mu, cov = self.transforms.scale_back_moments(mu, cov)
-        self.allocation.estimate(mu, cov, **self._risk_options())
+        self.allocation.estimate(mu, cov, **self._risk_options(mu))
 
-    def _risk_options(self):
+    def _risk_options(self, mu):
         if isinstance(self.allocation, Optimal):
-            return {"risk_kind": getattr(self.base_model, "risk_kind", "covariance")}
+            options = {"risk_kind": getattr(self.base_model, "risk_kind", "covariance")}
+            if getattr(self.base_model, "zero_signal_is_inactive", False):
+                options["active"] = mu != 0
+            return options
         return {}
 
     def estimate(self, data:Data):
@@ -146,9 +154,11 @@ class Model:
         if cov.ndim == 1:
             cov = cov[:, None, None]
         mu, cov = self.transforms.scale_back_moments(mu, cov)
-        w = np.asarray(self.allocation.get_weight(mu, cov, **self._risk_options()), dtype=float).copy()
+        w = np.asarray(self.allocation.get_weight(mu, cov, **self._risk_options(mu)), dtype=float).copy()
         if w.shape != aligned.y.shape:
             raise ValueError("Expected one weight per row and target")
+        if getattr(self.base_model, "zero_signal_is_inactive", False):
+            w[mu == 0] = 0.
         if live and not np.isfinite(w[-1]).all():
             raise ValueError("Unavailable live position")
         if self.performance_alpha:

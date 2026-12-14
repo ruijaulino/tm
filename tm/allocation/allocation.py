@@ -116,20 +116,30 @@ class Optimal(Allocation):
         projected = np.einsum("nji,nj->ni", u, mu)
         return np.einsum("nji,nj->ni", vh, projected * inv)
 
-    def estimate(self, mu, cov, risk_kind="covariance", **kwargs):
+    def estimate(self, mu, cov, risk_kind="covariance", active=None, **kwargs):
         w = self._raw(mu, cov, risk_kind)
         self._reset()
         if len(w) > 50:
-            self.quantiles = np.quantile(abs(w), self.clip_quantile, axis=0,
-                                         method="closest_observation")
-            w = np.clip(w, -self.quantiles, self.quantiles)
-            self.w_mean = w.mean(axis=0) if self.demean else np.zeros(w.shape[1])
-            self.leverage_scale = np.std(abs(w - self.w_mean).sum(axis=1))
+            if active is None:
+                active = np.ones(w.shape, dtype=bool)
+            self.quantiles = np.full(w.shape[1], np.inf)
+            self.w_mean = np.zeros(w.shape[1])
+            for col in range(w.shape[1]):
+                observed = w[active[:, col], col]
+                if observed.size:
+                    limit = np.quantile(abs(observed), self.clip_quantile, method="closest_observation")
+                    self.quantiles[col] = limit
+                    if self.demean:
+                        self.w_mean[col] = np.clip(observed, -limit, limit).mean()
+            centered = np.clip(w, -self.quantiles, self.quantiles) - self.w_mean
+            gross = np.where(active, abs(centered), 0.).sum(axis=1)
+            usable = active.any(axis=1)
+            self.leverage_scale = gross[usable].std() if usable.any() else 0.
             k = self.k_std * self.leverage_scale
             self.k = k if k >= self.min_k else 1.
         return self
 
-    def get_weight(self, mu, cov, live=False, in_estimate=False, risk_kind="covariance", **kwargs):
+    def get_weight(self, mu, cov, live=False, in_estimate=False, risk_kind="covariance", active=None, **kwargs):
         w = self._raw(mu, cov, risk_kind)
         if in_estimate:
             return w
@@ -137,6 +147,8 @@ class Optimal(Allocation):
             w = np.clip(w, -self.quantiles, self.quantiles)
         if self.w_mean is not None:
             w -= self.w_mean
+        if active is not None:
+            w = np.where(active, w, 0.)
         if not np.isfinite(self.k) or self.k < self.min_k:
             raise ValueError("Invalid allocation scale")
         w = np.clip(w * (self.external_multiplier / self.k), -self.max_w, self.max_w)

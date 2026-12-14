@@ -170,6 +170,9 @@ print(pd.concat([report["gross"], report["net"], report["fees"]],
 Shared models align features by training name before pooling. They require matching input sets and target order. Per-series transforms and allocation scales are fitted independently. The pooled fit does not modify the supplied datasets.
 
 Each independent strategy requires its own model instance. Use `model.copy()` when registering the same configuration under another key.
+Each `Model` takes its own copies of the supplied estimator, transforms and allocation. Inspect the fitted components through the model.
+
+Inverse-volatility models require targets in their original units. Feature transforms are supported. Assets with zero observed rolling risk receive zero exposure until positive risk is observable. Built-in allocation calibration uses active observations for each asset and excludes rows with no active assets.
 
 Bootstrap validation exposes `status`, `discarded_fraction` and `tail_upper_bound`. For acceptance, both the fitted tail probability and the one-sided binomial upper bound must fall below the adjusted threshold. The bound counts undefined draws as adverse. With the default threshold of 0.00005, even 1,000 favorable draws give insufficient resolution for acceptance. Inspect `status` to distinguish an inconclusive result from rejection.
 

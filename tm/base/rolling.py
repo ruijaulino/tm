@@ -246,15 +246,16 @@ class RollingVariance(_Rolling):
 
 class RollingInverseVolatility(_Rolling):
     """Unit signal scaled by the lagged root mean square return."""
+    risk_kind = "scaling"
+    zero_signal_is_inactive = True
 
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         f = self._weights
         scale = np.sqrt(predictive_rollvar(_target(y), f, self.lag))
-        scale[scale == 0] = 1e8
+        mean = (scale > 0).astype(float)
         burn = self.min_points + self.lag
         scale[:burn] = 1
-        mean = np.ones_like(scale)
         mean[:burn] = 0
         return mean, scale
 
@@ -288,9 +289,9 @@ class RollingCovariance(_Rolling):
 
 
 class RollingInverseMultivariateVolatility(_Rolling):
-    risk_kind = "scaling"
-
     """Inverse volatility with optional correlation adjustment."""
+    risk_kind = "scaling"
+    zero_signal_is_inactive = True
 
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
                  lag=0, diagonalize=False, corr_mult=1):
@@ -302,9 +303,10 @@ class RollingInverseMultivariateVolatility(_Rolling):
 
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
-        mean = np.ones_like(y, dtype=float)
+        risk = self._risk(y, self.corr_mult, inverse=True)
+        mean = (np.diagonal(risk, axis1=1, axis2=2) > 0).astype(float)
         mean[:self.min_points + self.lag] = 0
-        return mean, self._risk(y, self.corr_mult, inverse=True)
+        return mean, risk
 
 
 class RollingVarianceLinearRegression(RollingVariance):
