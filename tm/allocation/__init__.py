@@ -1,1 +1,1 @@
-from .allocation import Allocation, Optimal
+from .strategy import Allocation, Optimal

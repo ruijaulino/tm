@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 
 import tm
-from tm.base.rolling import predictive_rollcov
+from tm.models import estimators
+from tm.models.estimators.rolling import predictive_rollcov
 from tm.evaluation.paths import portfolio_report
 from tm.transforms import ScaleTransform, Transforms
 
@@ -29,7 +30,7 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNot(cloned.folds_ts, ds.folds_ts)
 
     def test_components_are_owned_by_each_strategy(self):
-        estimator = tm.base.LinearRegression()
+        estimator = estimators.LinearRegression()
         allocation = tm.Optimal()
         transforms = Transforms(x_transform=ScaleTransform())
         group = tm.ModelSet(sw_method="eq", sw_signed=False)
@@ -54,7 +55,7 @@ class ReviewTests(unittest.TestCase):
                              index=pd.bdate_range("2020", periods=len(y)))
         def fit(columns):
             data = tm.Data.from_df(frame[columns])
-            model = tm.Model(tm.base.RollingInverseMultivariateVolatility(),
+            model = tm.Model(estimators.RollingInverseMultivariateVolatility(),
                              allocation=tm.Optimal(demean=True)).estimate(data)
             model.evaluate(data)
             return model, data
@@ -71,8 +72,8 @@ class ReviewTests(unittest.TestCase):
     def test_inverse_volatility_rejects_target_scaling(self):
         data = tm.Data.from_df(pd.DataFrame({"y1": np.arange(60.)},
                                              index=pd.bdate_range("2020", periods=60)))
-        for estimator in (tm.base.RollingInverseVolatility(),
-                          tm.base.RollingInverseMultivariateVolatility()):
+        for estimator in (estimators.RollingInverseVolatility(),
+                          estimators.RollingInverseMultivariateVolatility()):
             model = tm.Model(estimator, Transforms(y_transform=ScaleTransform()))
             with self.assertRaisesRegex(ValueError, "target transform"):
                 model.estimate(data)
@@ -91,7 +92,7 @@ class ReviewTests(unittest.TestCase):
                 np.testing.assert_allclose(cov[-1], scale**2 * np.outer(y[0], y[0]), atol=0.)
 
     def test_independent_models(self):
-        shared = tm.Model(tm.base.LinearRegression())
+        shared = tm.Model(estimators.LinearRegression())
         models = tm.ModelSet(sw_method="eq", sw_signed=False)
         models.add("a", shared)
         with self.assertRaisesRegex(ValueError, "copy"):
@@ -156,7 +157,7 @@ class ReviewTests(unittest.TestCase):
         rng = np.random.default_rng(42)
         y = rng.normal(size=(120, 2)) * [.01, .1]
         data = tm.Data.from_df(pd.DataFrame(y, columns=["y1", "y2"], index=pd.bdate_range("2020", periods=120)))
-        model = tm.Model(tm.base.RollingInverseMultivariateVolatility()).estimate(data)
+        model = tm.Model(estimators.RollingInverseMultivariateVolatility()).estimate(data)
         model.evaluate(data)
         self.assertTrue(data.valid.all())
         data.y[-1] = tm.Y_LIVE_VALUE

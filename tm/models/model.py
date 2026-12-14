@@ -4,13 +4,11 @@ import pickle
 
 import numpy as np
 
-from .base import BaseModel
-from .allocation import Allocation, Optimal
-from .transforms import Transforms
-from .containers import Data
-from .constants import Y_LIVE_VALUE, T_LIVE_VALUE
-from .model_set import ModelSet, compute_oos_statistics
-from .allocation.portfolio import compute_sw
+from .estimators import BaseModel
+from ..allocation import Allocation, Optimal
+from ..transforms import Transforms
+from ..containers import Data
+from ..constants import Y_LIVE_VALUE, T_LIVE_VALUE
 
 
 def ema(x, alpha=0):

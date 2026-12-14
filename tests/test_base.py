@@ -5,20 +5,20 @@ import numpy as np
 import pandas as pd
 
 import tm
-from tm import base
+from tm.models import estimators
 
 
 class BaseModelTests(unittest.TestCase):
     def test_linear_regression(self):
         x = np.arange(60.)[:, None]
-        model = base.LinearRegression().estimate(x=x, y=2 + 3 * x)
+        model = estimators.LinearRegression().estimate(x=x, y=2 + 3 * x)
         mean, var = model.posterior_predictive(x=x)
         np.testing.assert_allclose(mean, 2 + 3 * x[:, 0])
         self.assertTrue((var > 0).all())
 
     def test_short_rolling_regression(self):
         x = np.arange(10.)[:, None]
-        model = base.RollingVarianceLinearRegression()
+        model = estimators.RollingVarianceLinearRegression()
         model.estimate(y=x, x=x)
         mean, var = model.posterior_predictive(y=x, x=x)
         np.testing.assert_array_equal(mean, np.zeros(len(x)))
@@ -27,7 +27,7 @@ class BaseModelTests(unittest.TestCase):
     def test_state_fallback_and_mixture(self):
         y = np.array([1., 3., 5., 7.])
         z = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
-        model = base.EnsembleStateModel(min_points=2).estimate(y=y, z=z)
+        model = estimators.EnsembleStateModel(min_points=2).estimate(y=y, z=z)
         mean, var = model.posterior_predictive(z=np.array([[0, 0], [2, 2]]))
         np.testing.assert_allclose(mean, [2.5, 0.])
         np.testing.assert_allclose(var, [2.75, 1.])
@@ -36,8 +36,8 @@ class BaseModelTests(unittest.TestCase):
         y = np.arange(1., 101.)[:, None]
         changed = y.copy()
         changed[70:] = -100.
-        for model in (base.RollingMean(), base.RollingPrecisionWeightedMean(),
-                      base.RollingInverseVolatility(), base.RollingCovariance(base.RollingMean())):
+        for model in (estimators.RollingMean(), estimators.RollingPrecisionWeightedMean(),
+                      estimators.RollingInverseVolatility(), estimators.RollingCovariance(estimators.RollingMean())):
             with self.subTest(model=type(model).__name__):
                 first = model.posterior_predictive(y=y)
                 second = model.posterior_predictive(y=changed)
@@ -46,7 +46,7 @@ class BaseModelTests(unittest.TestCase):
 
     def test_rolling_mean_multivariate_covariance(self):
         y = np.arange(200.).reshape(100, 2)
-        _, cov = base.RollingMean().posterior_predictive(y)
+        _, cov = estimators.RollingMean().posterior_predictive(y)
         np.testing.assert_array_equal(cov, np.broadcast_to(np.eye(2), (100, 2, 2)))
 
     def test_model_integration(self):
@@ -56,12 +56,12 @@ class BaseModelTests(unittest.TestCase):
              "z1": rng.integers(0, 2, 150)},
             index=pd.bdate_range("2020-01-01", periods=150),
         )
-        for estimator in (base.LinearRegression, base.BayesianLinearRegression,
-                          base.StateModel, base.ThresholdStateModel, base.EnsembleStateModel,
-                          base.RollingMean, base.RollingPrecisionWeightedMean,
-                          base.RollingInverseVolatility, base.RollingVarianceLinearRegression,
-                          base.RollingVarianceStateModel, base.RollingVarianceEnsembleStateModel,
-                          base.RollingInverseMultivariateVolatility):
+        for estimator in (estimators.LinearRegression, estimators.BayesianLinearRegression,
+                          estimators.StateModel, estimators.ThresholdStateModel, estimators.EnsembleStateModel,
+                          estimators.RollingMean, estimators.RollingPrecisionWeightedMean,
+                          estimators.RollingInverseVolatility, estimators.RollingVarianceLinearRegression,
+                          estimators.RollingVarianceStateModel, estimators.RollingVarianceEnsembleStateModel,
+                          estimators.RollingInverseMultivariateVolatility):
             with self.subTest(estimator=estimator.__name__):
                 data = tm.Data.from_df(frame)
                 model = tm.Model(estimator())

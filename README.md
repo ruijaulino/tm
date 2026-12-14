@@ -15,7 +15,7 @@ For installation without test dependencies, use `python -m pip install -e .`.
 
 ## Choose a base model
 
-Pass an estimator to `tm.Model(base_model=...)`. Import estimators from `tm.base`.
+Pass an estimator to `tm.Model(base_model=...)`. Import estimators from `tm.models.estimators`.
 
 | Family | Examples | Inputs |
 | --- | --- | --- |
@@ -24,13 +24,13 @@ Pass an estimator to `tm.Model(base_model=...)`. Import estimators from `tm.base
 | Rolling | `RollingMean()`, `RollingPrecisionWeightedMean()`, `RollingVariance(StateModel())`, `RollingCovariance(RollingMean())` | Return history plus any inputs required by the wrapped estimator |
 
 Rolling predictions use observations through the previous row by default.
-The low-level `rollmean`, `rollvar` and `rollcov` helpers in `tm.base.rolling`
+The low-level `rollmean`, `rollvar` and `rollcov` helpers in `tm.models.estimators.rolling`
 include the current row. Use their `predictive_` versions for lagged output.
 Variance and covariance helpers compute uncentered second moments.
 
 The original source and research notebooks are preserved in `legacy/base/`
 outside the installed package. The old converter classes are archived there.
-Saved models that reference moved modules may require the original checkout.
+Load older saved models with the package version that created them.
 
 ## Prepare your data
 
@@ -62,7 +62,7 @@ returns = 0.002 * signal + rng.normal(0, 0.01, len(dates))
 frame = pd.DataFrame({"y1": returns, "x1": signal}, index=dates)
 
 data = tm.Data.from_df(frame)
-model = tm.Model(base_model=tm.base.BayesianLinearRegression())
+model = tm.Model(base_model=tm.models.estimators.BayesianLinearRegression())
 paths = tm.cvbt(
     data, model, n_paths=1, k_folds=4, seq_path=True,
     burn_fraction=0, min_burn_points=0,
@@ -111,7 +111,7 @@ models = tm.ModelSet(sw_method="eq", sw_signed=False)
 for key, signal in signals.items():
     frame = pd.DataFrame({"y1": returns, "x1": signal}, index=dates)
     dataset.add(key, frame)
-    models.add(key, tm.Model(base_model=tm.base.BayesianLinearRegression()))
+    models.add(key, tm.Model(base_model=tm.models.estimators.BayesianLinearRegression()))
 
 paths = tm.cvbt(
     dataset, models, n_paths=1, k_folds=4, seq_path=True,

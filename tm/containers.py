@@ -8,6 +8,13 @@ import pandas as pd
 from .constants import MSIDX, S, SEPARATOR_VARIABLES, SW, T, W, X, Y, Z
 
 
+def msidx_to_table(msidx: np.ndarray):
+    """Return [start, stop) row bounds for each contiguous sequence."""
+    changes = np.flatnonzero(msidx[1:] != msidx[:-1]) + 1
+    bounds = np.r_[0, changes, msidx.size]
+    return np.column_stack((bounds[:-1], bounds[1:]))
+
+
 def split_ts(ts, k_folds=4):
     if not isinstance(k_folds, (int, np.integer)) or not 2 <= k_folds <= len(ts):
         raise ValueError("Need at least two nonempty folds")

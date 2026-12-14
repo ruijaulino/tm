@@ -10,7 +10,7 @@ from tm.containers import Data, Dataset
 from tm.evaluation import Paths
 
 if TYPE_CHECKING:
-    from tm.model import Model, ModelSet
+    from tm.models import Model, ModelSet
 
 
 def load_model(filepath):

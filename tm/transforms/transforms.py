@@ -1,5 +1,5 @@
 import numpy as np
-from tm.transforms import Transform
+from .abstract import Transform
 
 
 

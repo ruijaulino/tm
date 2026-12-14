@@ -7,10 +7,11 @@ import numpy as np
 import pandas as pd
 
 import tm
+from tm.models import estimators
 from tm.allocation.portfolio import compute_sw
 from tm.evaluation.bootstrap import block_bootstrap_sharpe
 from tm.evaluation.paths import portfolio_report
-from tm.model_set import compute_oos_statistics
+from tm.models.model_set import compute_oos_statistics
 from tm.research.lin_models_search import linreg_ensemble
 from tm.transforms import ScaleTransform
 
@@ -23,7 +24,7 @@ def frame(n=160, seed=7):
 
 
 def model():
-    return tm.Model(tm.base.LinearRegression())
+    return tm.Model(estimators.LinearRegression())
 
 
 def dataset():
@@ -106,10 +107,10 @@ class ModelTests(unittest.TestCase):
             tm.Data(np.arange(4), np.ones((4, 1)), x=np.ones((3, 1)))
         for args in ({"phi": 1.}, {"lag": -1}, {"min_points": -2}):
             with self.assertRaises(ValueError):
-                tm.base.RollingMean(**args)
+                estimators.RollingMean(**args)
 
     def test_state_shrinkage_and_effective_size(self):
-        state = tm.base.StateModel(min_points=2, shrinkage=2, fallback_mean=-1,
+        state = estimators.StateModel(min_points=2, shrinkage=2, fallback_mean=-1,
                                    min_effective_points=1.5, use_var=True)
         state.estimate([1, 1, 5, 5], ["a","a","b","b"], v=[1, 1, 1, 100])
         np.testing.assert_allclose(state.posterior_predictive(["a", "b", "c"])[0], [2, -1, -1])
@@ -119,10 +120,10 @@ class ModelTests(unittest.TestCase):
     def test_sequence_isolation(self):
         y = np.random.default_rng(42).normal(size=(140, 1))
         ids = np.repeat([0, 1], 70)
-        for estimator in [tm.base.RollingMean(), tm.base.RollingPrecisionWeightedMean(),
-                          tm.base.RollingCovariance(tm.base.RollingMean()),
-                          tm.base.RollingInverseVolatility(),
-                          tm.base.RollingInverseMultivariateVolatility()]:
+        for estimator in [estimators.RollingMean(), estimators.RollingPrecisionWeightedMean(),
+                          estimators.RollingCovariance(estimators.RollingMean()),
+                          estimators.RollingInverseVolatility(),
+                          estimators.RollingInverseMultivariateVolatility()]:
             full = estimator.posterior_predictive(y=y, msidx=ids)
             isolated = estimator.posterior_predictive(y=y[70:])
             for a, b in zip(full, isolated):
@@ -130,7 +131,7 @@ class ModelTests(unittest.TestCase):
 
     def test_short_live_history(self):
         data = tm.Data.from_df(frame(40))
-        m = tm.Model(tm.base.RollingPrecisionWeightedMean()).estimate(data)
+        m = tm.Model(estimators.RollingPrecisionWeightedMean()).estimate(data)
         m.evaluate(data)
         data.y[-1] = tm.Y_LIVE_VALUE
         np.testing.assert_allclose(m.live(data), data.w[-1])
@@ -152,7 +153,7 @@ class NumericalTests(unittest.TestCase):
         design = np.column_stack((np.ones(len(f)), x))
         v = np.linspace(.7, 1.2, len(f))
         for prior in ("ols", "ridge", "ard"):
-            reg = tm.base.BayesianLinearRegression(prior=prior, standardize=False).fit(x, y, v)
+            reg = estimators.BayesianLinearRegression(prior=prior, standardize=False).fit(x, y, v)
             penalty = np.zeros(3)
             if prior != "ols":
                 penalty[1:] = reg.a
@@ -169,8 +170,8 @@ class NumericalTests(unittest.TestCase):
         x = np.ones((12, 20))
         y = np.arange(12.)
         with self.assertRaises(ValueError):
-            tm.base.BayesianLinearRegression(prior="ols").fit(x, y)
-        model = tm.base.BayesianLinearRegression().fit(x, y)
+            estimators.BayesianLinearRegression(prior="ols").fit(x, y)
+        model = estimators.BayesianLinearRegression().fit(x, y)
         self.assertTrue(np.isfinite(model.predict(x)).all())
 
     def test_allocation_refit(self):
@@ -192,7 +193,7 @@ class NumericalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             alloc.get_weight(m * np.nan, c)
         flat = tm.Data.from_df(frame().assign(y1=0.))
-        tm.Model(tm.base.ConstantRegression()).estimate(flat).evaluate(flat)
+        tm.Model(estimators.ConstantRegression()).estimate(flat).evaluate(flat)
         np.testing.assert_equal(flat.w, np.zeros_like(flat.w))
 
     def test_portfolio_scoring(self):

@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 
 import tm
+from tm.models import estimators
 from tm.containers import datetime_to_int, int_to_datetime
-from tm.post_process import calculate_fees
+from tm.evaluation.costs import calculate_fees
 
 
 def sample(n=12):
@@ -185,7 +186,7 @@ class RegressionTests(unittest.TestCase):
         df = sample(240)
         df["y1"] = np.linspace(0.01, 0.02, len(df))
         data = tm.Data.from_df(df)
-        tm.cvbt_path(data, tm.Model(tm.base.uGaussian()), k_folds=3,
+        tm.cvbt_path(data, tm.Model(estimators.uGaussian()), k_folds=3,
                      seq_path=True, burn_fraction=0, min_burn_points=0)
         self.assertTrue(np.isfinite(data.s).all())
         self.assertTrue((data.s[80:] > 0).all())

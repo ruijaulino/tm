@@ -5,9 +5,9 @@ import warnings
 
 import numpy as np
 
-from .allocation.portfolio import compute_sw
-from .containers import Dataset
-from .workflows import cvbt_path
+from ..allocation.portfolio import compute_sw
+from ..containers import Dataset
+from ..workflows import cvbt_path
 
 
 def compute_oos_statistics(sw_signed, dataset, modelset, k_folds=2, seq_path=False,
