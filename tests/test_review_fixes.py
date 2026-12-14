@@ -98,6 +98,24 @@ class ReviewTests(unittest.TestCase):
         np.testing.assert_allclose(report["returns"], .005)
         np.testing.assert_allclose(report["net"], .5)
 
+    def test_friday_cutoff_keeps_entry_trade_and_excludes_weekend(self):
+        ds = tm.Dataset()
+        dates = pd.date_range("2020-01-02", periods=4)
+        ds.add("a", pd.DataFrame({"y1": [.1] * 4}, index=dates))
+        data = ds["a"]
+        data.w[:, 0] = [1., 3., 4., 5.]
+        data.s[:] = data.w[:, 0] * .1
+        data.evaluated[:] = True
+        report = portfolio_report(ds, .01, True, start_date=dates[1], end_date=dates[1])
+        np.testing.assert_allclose(report["fees"], [.02])
+        np.testing.assert_allclose(report["returns"], [.28])
+        np.testing.assert_allclose(report["gross"], [3.])
+
+    def test_default_validation_can_accept(self):
+        returns = np.random.default_rng(42).uniform(.01, .02, 100)
+        result = tm.validate_strategy(returns, seed=2)
+        self.assertEqual(result.status, "accepted")
+
     def test_sparse_bootstrap_and_resolution(self):
         result = tm.validate_strategy([0.] * 19 + [.01], n_boot=100, block_size=1, seed=2)
         self.assertEqual(result.status, "inconclusive")

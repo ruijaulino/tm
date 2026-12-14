@@ -7,6 +7,9 @@ from scipy.stats import beta, norm
 from .metrics import performance_summary
 
 
+DEFAULT_VALIDATION_DRAWS = 60_000
+
+
 @dataclass(frozen=True)
 class ValidationResult:
     accepted: bool
@@ -51,7 +54,7 @@ def bootstrap_sharpe(s, n_boot=1000, seed=None):
     return block_bootstrap_sharpe(s, n_boot, 1, seed)
 
 
-def validate_strategy(s, n_boot=1000, sr_mult=np.sqrt(250), alpha=0.05, alpha_n=1000,
+def validate_strategy(s, n_boot=DEFAULT_VALIDATION_DRAWS, sr_mult=np.sqrt(250), alpha=0.05, alpha_n=1000,
                       pct_fee=0, block_size=20, view=False, seed=None):
     """Report an unadjusted percentile interval and a multiplicity-adjusted decision."""
     import pandas as pd

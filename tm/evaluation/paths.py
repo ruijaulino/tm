@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 from ..containers import Data, Dataset
-from .bootstrap import validate_strategy
+from .bootstrap import DEFAULT_VALIDATION_DRAWS, validate_strategy
 from .costs import calculate_fees
 from .metrics import performance_summary
 
@@ -81,6 +81,7 @@ def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplie
     report = {"returns": gross_return - fees, "fees": fees, "gross": exposure.abs().sum(axis=1),
               "net": exposure.sum(axis=1), "count": weights.ne(0).sum(axis=1),
               "allocations": weights}
+    report = {name: _window(value, start_date, end_date) for name, value in report.items()}
     if resample_to is not None:
         for name, series in report.items():
             bins = series.resample(resample_to)
@@ -89,7 +90,7 @@ def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplie
                 report[name] = bins.sum(min_count=1).dropna()
             else:
                 report[name] = bins.last().dropna()
-    return {name: _window(value, start_date, end_date) for name, value in report.items()}
+    return report
 
 
 class Paths(list):
@@ -121,7 +122,7 @@ class Paths(list):
                 returns_distribution(frame.stack().values)
         return frame
 
-    def post_process(self, pct_fee=0., seq_fees=False, sr_mult=np.sqrt(250), n_boot=1000,
+    def post_process(self, pct_fee=0., seq_fees=False, sr_mult=np.sqrt(250), n_boot=DEFAULT_VALIDATION_DRAWS,
                      block_size=20, alpha=0.05, alpha_n=1000, key=None, start_date="",
                      end_date="", simple_view=False, view=True, seed=None):
         if not self:
@@ -142,7 +143,7 @@ class Paths(list):
         return out
 
     def portfolio_post_process(self, pct_fee=0., seq_fees=False, sr_mult=np.sqrt(250),
-                               n_boot=1000, block_size=20, alpha=0.05, alpha_n=1000,
+                               n_boot=DEFAULT_VALIDATION_DRAWS, block_size=20, alpha=0.05, alpha_n=1000,
                                view_weights=True, use_pw=True, multiplier=1, start_date="",
                                end_date="", resample_to="B", normalize_sw=False,
                                view_individual_weights=False, view=True, seed=None, net_assets=False):
