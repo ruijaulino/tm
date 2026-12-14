@@ -4,23 +4,28 @@ from tm.base import BaseModel
 import numpy as np
 from scipy.signal import convolve
 
+# Apply filter weights to successive windows of a vector.
 def apply_filter_vector(v, f):
     # Ensure f is normalized to sum to 1
     f = f / f.sum()
     # np.convolve flips filter internally
     return np.convolve(v, f, mode='full')[:v.size]
 
+# Calculate the kernel-weighted mean through the current observation.
 def rollmean(y, f):
     return apply_filter_vector(y, f)
 
+# Calculate the kernel-weighted uncentered second moment through the current observation.
 def rollvar(y, f):
     return apply_filter_vector(y*y, f)
 
+# Lag rolling means for use before the predicted observation.
 def predictive_rollmean(y, f, lag = 0):
     m = rollmean(y, f)    
     m = np.hstack((np.zeros(1+lag), m[:-1-lag]))
     return m
 
+# Lag rolling second moments for use before the predicted observation.
 def predictive_rollvar(y, f, lag = 0):
     v = rollvar(y, f)
     v = np.hstack((v[0]*np.ones(1+lag), v[:-1-lag]))
@@ -28,6 +33,7 @@ def predictive_rollvar(y, f, lag = 0):
 
 # based on blog post
 class uTrend():
+    # Configure uTrend with phi, psi, roll_var_model and related settings.
     def __init__(self, 
                  phi = 0.95, # variance parameter
                  psi = 0.97, # mean parameters
@@ -42,9 +48,11 @@ class uTrend():
         self.frac_cover = min(frac_cover, 0.9999)
         self.lag = lag
     
+    # Provide a no-op display hook for uTrend.
     def view(self, plot = False, **kwargs):
         pass
 
+    # Provide a no-op fitting hook for uTrend.
     def estimate(self, y = None, x = None, t = None, z = None, msidx = None, **kwargs):   
         '''
         estimate without penalizing with varying variance...
@@ -52,6 +60,7 @@ class uTrend():
         '''
         pass
 
+    # Compute predictive moments for uTrend from y, x, t.
     def posterior_predictive(self, y = None, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
         '''
         x: numpy (m, p) array

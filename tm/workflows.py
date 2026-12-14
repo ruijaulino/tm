@@ -13,12 +13,14 @@ if TYPE_CHECKING:
     from tm.models import Model, ModelSet
 
 
+# Load a trusted model saved by Model.save or ModelSet.save.
 def load_model(filepath):
     """Load a trusted model saved by Model.save or ModelSet.save."""
     with open(filepath, "rb") as f:
         return pickle.load(f)
 
 
+# Remove training observations closest to the test fold to enforce the gap.
 def _trim_training(train, test, bounds, gap, fold, key=None):
     if gap:
         lo, hi = bounds
@@ -31,6 +33,7 @@ def _trim_training(train, test, bounds, gap, fold, key=None):
     return train
 
 
+# Evaluate in place using all other folds by default. Set seq_path=True for walk-forward splits.
 def cvbt_path(
     dataset: Union[Data, Dataset],
     modelset: Union["Model", "ModelSet"],
@@ -91,6 +94,7 @@ def cvbt_path(
     return dataset
 
 
+# Run independent paths using all other folds by default. Seeds cover outer and inner splits.
 def cvbt(
     dataset: Union[Data, Dataset],
     modelset: Union["Model", "ModelSet"],

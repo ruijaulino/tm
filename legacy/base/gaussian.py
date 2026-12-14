@@ -3,15 +3,18 @@ import matplotlib.pyplot as plt
 from tm.base import BaseModel
 
 class uGaussian(BaseModel):
+    # Initialize the state used by uGaussian.
     def __init__(self):
         self.m = None
         self.v = None
 
+    # Display the configuration or fitted parameters of uGaussian.
     def view(self, plot = False, **kwargs):
         print('** Gaussian **')
         print('mean: ', self.m)
         print('variance: ', self.v)
 
+    # Fit uGaussian using y.
     def estimate(self, y, **kwargs):
         '''
         y: numpy (n, ) array with targets
@@ -29,6 +32,7 @@ class uGaussian(BaseModel):
             self.m = 0
             self.v = 1e10
 
+    # Compute predictive moments for uGaussian from y.
     def posterior_predictive(self, y, **kwargs):
         '''
         x: numpy (m, p) array
@@ -39,9 +43,11 @@ class uGaussian(BaseModel):
 
 
 class ConditionalGaussian(BaseModel):
+    # Initialize the state used by ConditionalGaussian.
     def __init__(self):
         pass
 
+    # Display the configuration or fitted parameters of ConditionalGaussian.
     def view(self, **kwargs):
         print('ConditionalGaussian')
         print('Cyy')
@@ -54,6 +60,7 @@ class ConditionalGaussian(BaseModel):
         print(self.pred_gain)
         
 
+    # Fit ConditionalGaussian using y, x.
     def estimate(self, y, x, **kwargs):
         y = np.atleast_2d(y.T).T
         x = np.atleast_2d(x.T).T
@@ -74,6 +81,7 @@ class ConditionalGaussian(BaseModel):
         self.pred_cov = self.Cyy-self.cov_reduct
         self.pred_cov_inv = np.linalg.inv(self.pred_cov)        
 
+    # Compute predictive moments for ConditionalGaussian from y, x.
     def posterior_predictive(self, y, x, **kwargs):
         xc = x-self.mx
         ev = self.my + xc@self.pred_gain.T

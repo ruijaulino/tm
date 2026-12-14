@@ -12,6 +12,7 @@ class BayesianLinearRegression:
     prediction methods and recomputed on every fit. Input arrays are not
     modified. Avoid clipping binary indicators or other categorical features.
     """
+    # Configure BayesianLinearRegression with intercept, prior, n_iter and related settings.
     def __init__(self, intercept=True, prior='ridge', n_iter=1000,
                  tol=1e-6, rho=0.5, standardize=True,
                  precision_bounds=(1e-12, 1e12), clip_quantiles=None):
@@ -33,6 +34,7 @@ class BayesianLinearRegression:
         self.clip_lower_ = self.clip_upper_ = None
         self.w = self.S = self.a = self.b = None
 
+    # Check that the clipping quantiles define an ordered probability interval.
     @staticmethod
     def _validate_clip_quantiles(quantiles):
         if quantiles is None:
@@ -46,6 +48,7 @@ class BayesianLinearRegression:
             raise ValueError('clip_quantiles must be None or a pair with 0 <= lower < upper <= 1')
         return tuple(float(q) for q in quantiles)
 
+    # Validate and normalize the input as a matrix.
     @staticmethod
     def _matrix(x):
         x = np.asarray(x, dtype=float)
@@ -53,6 +56,7 @@ class BayesianLinearRegression:
             raise ValueError('x must be a finite two-dimensional array')
         return x
 
+    # Validate the input and convert it to a one-dimensional array.
     @staticmethod
     def _vector(y, n, name):
         y = np.asarray(y, dtype=float)
@@ -62,6 +66,7 @@ class BayesianLinearRegression:
             raise ValueError(f'{name} must be a finite vector of length {n}')
         return y
 
+    # Prepare and validate observation variances for the regression.
     @classmethod
     def _variances(cls, v, n):
         v = np.ones(n) if v is None else cls._vector(v, n, 'v')
@@ -69,6 +74,7 @@ class BayesianLinearRegression:
             raise ValueError('v must contain strictly positive relative variances')
         return v
 
+    # Compute posterior coefficient moments under feature-specific prior precisions.
     @staticmethod
     def _ard_posterior(G, h, a, b):
         # Diagonal equilibration improves conditioning without adding a prior.
@@ -87,6 +93,7 @@ class BayesianLinearRegression:
         # S = F.T @ F, but only its diagonal and its action on h are needed.
         return b * (F.T @ (F @ h)), np.sum(F * F, axis=0), F
 
+    # Fit BayesianLinearRegression using y, x, v.
     def estimate(self, y, x, v=None, **kwargs):
         X = self._matrix(x)
         n, p = X.shape
@@ -221,9 +228,11 @@ class BayesianLinearRegression:
         self.effective_dof_ = gamma_total + int(self.intercept)
         return self
 
+    # Fit BayesianLinearRegression to the supplied observations.
     def fit(self, x, y, v=None):
         return self.estimate(y, x, v)
 
+    # Prepare prediction features using the fitted regression specification.
     def _prediction_x(self, x):
         if self.w is None:
             raise RuntimeError('Fit the model before predicting')
@@ -234,10 +243,12 @@ class BayesianLinearRegression:
             x = np.clip(x, self.clip_lower_, self.clip_upper_)
         return x
 
+    # Compute fitted predictions for the supplied inputs.
     def predict(self, x, **kwargs):
         x = self._prediction_x(x)
         return (x - self.x_mean_) @ self.coef_ + self.y_mean_
 
+    # Compute predictive moments for BayesianLinearRegression from x, v.
     def posterior_predictive(self, x, v=None, **kwargs):
         x = self._prediction_x(x)
         v = self._variances(v, x.shape[0])
@@ -247,6 +258,7 @@ class BayesianLinearRegression:
         var = v / self.b + self._intercept_var + np.maximum(parameter_var, 0.0)
         return mean, var
 
+    # Display the configuration or fitted parameters of BayesianLinearRegression.
     def view(self, **kwargs):
         print(f'BayesianLinearRegression(prior={self.prior!r})')
         print('w:', self.w, '\nbeta:', self.b, '\nalpha:', self.a)

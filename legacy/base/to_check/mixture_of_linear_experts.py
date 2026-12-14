@@ -5,11 +5,13 @@ import numpy as np
 # General utilities
 # ============================================================
 
+# Add a column of ones for the regression intercept.
 def add_intercept(X):
     X = np.asarray(X, dtype=float)
     return np.column_stack([np.ones(X.shape[0]), X])
 
 
+# Evaluate the log of a sum of exponentials using a numerically stable shift.
 def logsumexp(a, axis=1, keepdims=False):
     a_max = np.max(a, axis=axis, keepdims=True)
     out = a_max + np.log(
@@ -22,6 +24,7 @@ def logsumexp(a, axis=1, keepdims=False):
     return out
 
 
+# Normalize logits into probabilities along the component axis.
 def softmax(logits):
     logits = logits - np.max(logits, axis=1, keepdims=True)
     exp_logits = np.exp(logits)
@@ -33,6 +36,7 @@ def softmax(logits):
 # Weighted linear regression
 # ============================================================
 
+# Fit ridge coefficients using observation weights.
 def weighted_ridge_regression(X, y, weights, ridge=1e-6):
     """
     Solve
@@ -62,6 +66,7 @@ def weighted_ridge_regression(X, y, weights, ridge=1e-6):
 # Soft-label multinomial logistic regression
 # ============================================================
 
+# Map input features to component probabilities using the gate coefficients.
 def softmax_probabilities(X, alpha):
     """
     Parameters
@@ -84,6 +89,7 @@ def softmax_probabilities(X, alpha):
     return softmax(logits)
 
 
+# Update the softmax gate coefficients using Newton steps.
 def fit_softmax_newton(
     X,
     targets,
@@ -180,6 +186,7 @@ def fit_softmax_newton(
 
 class MixtureOfLinearExperts:
 
+    # Configure MixtureOfLinearExperts with n_experts, variance_mode, expert_ridge and related settings.
     def __init__(
         self,
         n_experts=2,
@@ -208,6 +215,7 @@ class MixtureOfLinearExperts:
 
         self.random_state = random_state
 
+    # Assemble the observation-by-expert variance matrix.
     def _variance_matrix(self, n, observation_variance=None):
         """
         Return an (n, K) matrix of component variances.
@@ -233,6 +241,7 @@ class MixtureOfLinearExperts:
 
         raise ValueError("Unknown variance mode")
 
+    # Compute each expert's contribution to the observation log likelihood.
     def _component_log_probabilities(
         self,
         X,
@@ -256,6 +265,7 @@ class MixtureOfLinearExperts:
 
         return np.log(pi + 1e-300) + log_normal
 
+    # Compute posterior expert responsibilities for the observations.
     def _e_step(
         self,
         X,
@@ -282,6 +292,7 @@ class MixtureOfLinearExperts:
 
         return responsibilities, log_likelihood
 
+    # Refit expert regressions using their posterior responsibilities.
     def _update_experts(
         self,
         X,
@@ -307,6 +318,7 @@ class MixtureOfLinearExperts:
                 ridge=self.expert_ridge,
             )
 
+    # Update residual variance estimates using the fitted experts.
     def _update_variance(
         self,
         X,
@@ -349,6 +361,7 @@ class MixtureOfLinearExperts:
                 self.variance_floor,
             )
 
+    # Fit MixtureOfLinearExperts to the supplied observations.
     def fit(
         self,
         X,
@@ -462,20 +475,24 @@ class MixtureOfLinearExperts:
         return self
 
 
+    # Compute each expert's gating probability for the supplied features.
     def gate_probabilities(self, X):
         X = add_intercept(X)
         return softmax_probabilities(X, self.alpha_)
 
+    # Compute the conditional mean predicted by each expert.
     def expert_means(self, X):
         X = add_intercept(X)
         return X @ self.beta_.T
 
+    # Compute fitted predictions for the supplied inputs.
     def predict(self, X):
         pi = self.gate_probabilities(X)
         means = self.expert_means(X)
 
         return np.sum(pi * means, axis=1)
     
+    # Combine expert predictions into a mixture mean and variance.
     def predict_mean_variance(
         self,
         X,
@@ -512,6 +529,7 @@ class MixtureOfLinearExperts:
         return mean, total_variance
     
     
+    # Compute expert probabilities conditional on both inputs and observed targets.
     def posterior_probabilities(
         self,
         X,
@@ -530,9 +548,11 @@ class MixtureOfLinearExperts:
         return responsibilities
 
     # to match API
+    # Provide a no-op display hook for MixtureOfLinearExperts.
     def view(self, **kwargs):
         pass
 
+    # Fit MixtureOfLinearExperts using y, x.
     def estimate(self, y, x, **kwargs):
             
         if y.ndim == 2:
@@ -543,6 +563,7 @@ class MixtureOfLinearExperts:
 
         self.fit(X = x, y = y)
 
+    # Compute predictive moments for MixtureOfLinearExperts from x.
     def posterior_predictive(self, x, **kwargs):
         '''
         x: numpy (m, p) array
@@ -553,6 +574,7 @@ class MixtureOfLinearExperts:
 
 
 
+# Exercise the mixture-of-experts fit and prediction routines.
 def test_core():
     rng = np.random.default_rng(123)
 

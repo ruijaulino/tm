@@ -8,9 +8,11 @@ class Allocation(ABC):
     w_norm = 1.
 
     # then this can be overridden
+    # Provide a no-op display hook for Allocation.
     def view(self, **kwargs):
         pass
 
+    # Define how implementations fit their parameters from training observations.
     @abstractmethod
     def estimate(self, mu, cov, **kwargs):
         '''
@@ -20,6 +22,7 @@ class Allocation(ABC):
         """Subclasses must implement this method"""
         pass
 
+    # Convert the predictive moments into positions using the allocation settings.
     @abstractmethod
     def get_weight(self, mu, cov, **kwargs):
         '''
@@ -28,10 +31,12 @@ class Allocation(ABC):
         '''
         pass
 
+    # Toggle the allocation's multiplier setting.
     def set_use_M(self, use_M = True):
         self.use_M = use_M
 
 
+# Solve the scalar position update with a no-trade interval around the reference position.
 def soft(m, v, c, b):
     '''
     Solution to the subproblem
@@ -47,6 +52,7 @@ def soft(m, v, c, b):
 class Optimal(Allocation):
     """Solve risk-adjusted positions, then apply fitted scaling and position limits."""
 
+    # Configure Optimal with clip_quantile, k_std, diagonal and related settings.
     def __init__(self, clip_quantile=0.99, k_std=3, diagonal=False, use_M=False,
                  max_w=1., demean=False, w_precision=0.0001, var_floor=1e-12,
                  regularization=0., min_k=1e-10):
@@ -61,6 +67,7 @@ class Optimal(Allocation):
         self.external_multiplier = 1.
         self._reset()
 
+    # Restore saved attributes and supply defaults for older serialized objects.
     def __setstate__(self, state):
         self.__dict__.update(state)
         self.__dict__.setdefault("var_floor", 1e-12)
@@ -69,19 +76,23 @@ class Optimal(Allocation):
         if self.k < self.min_k:
             self.k = 1.
 
+    # Reset the fitted allocation parameters before recalibration.
     def _reset(self):
         self.k = self.leverage_scale = 1.
         self.quantiles = self.w_mean = None
 
+    # Set the external multiplier applied to position sizing.
     def set_external_multiplier(self, value):
         if not np.isfinite(value):
             raise ValueError("Multiplier must be finite")
         self.external_multiplier = value
 
+    # Display the configuration or fitted parameters of Optimal.
     def view(self):
         print(f"k={self.k}, mean={self.w_mean}, multiplier={self.external_multiplier}, "
               f"leverage scale={self.leverage_scale}")
 
+    # Compute positions from expected returns and the supplied risk matrices before position limits.
     def _raw(self, mu, cov, risk_kind):
         mu, risk = np.asarray(mu, dtype=float), np.array(cov, dtype=float, copy=True)
         if mu.ndim != 2 or risk.shape != (len(mu), mu.shape[1], mu.shape[1]):
@@ -116,6 +127,7 @@ class Optimal(Allocation):
         projected = np.einsum("nji,nj->ni", u, mu)
         return np.einsum("nji,nj->ni", vh, projected * inv)
 
+    # Fit Optimal using mu, cov, risk_kind.
     def estimate(self, mu, cov, risk_kind="covariance", active=None, **kwargs):
         w = self._raw(mu, cov, risk_kind)
         self._reset()
@@ -139,6 +151,7 @@ class Optimal(Allocation):
             self.k = k if k >= self.min_k else 1.
         return self
 
+    # Convert the predictive moments into positions using the allocation settings.
     def get_weight(self, mu, cov, live=False, in_estimate=False, risk_kind="covariance", active=None, **kwargs):
         w = self._raw(mu, cov, risk_kind)
         if in_estimate:

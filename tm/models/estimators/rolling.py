@@ -13,6 +13,7 @@ from .regression import LinearRegression
 from .state_model import StateModel, EnsembleStateModel
 
 
+# Find row ranges that can share rolling history.
 def _segments(msidx, n):
     if msidx is None:
         return [slice(0, n)]
@@ -22,10 +23,12 @@ def _segments(msidx, n):
     return [slice(start, stop) for start, stop in msidx_to_table(ids)]
 
 
+# Wrap a prediction method so its history restarts at each sequence boundary.
 def _per_sequence(method):
     """Restart prediction state at each contiguous sequence boundary."""
     sig = signature(method)
 
+    # Generate predictions for each sequence independently.
     @wraps(method)
     def predict(self, *args, **kwargs):
         bound = sig.bind(self, *args, **kwargs)
@@ -48,6 +51,7 @@ def _per_sequence(method):
     return predict
 
 
+# Check the decay, coverage, minimum history and lag settings.
 def _validate_window(phi, coverage, min_points, lag):
     if not 0 < phi < 1 or not 0 < coverage < 1:
         raise ValueError("Decay and coverage must be between zero and one")
@@ -56,7 +60,9 @@ def _validate_window(phi, coverage, min_points, lag):
             raise ValueError("min_points and lag must be nonnegative integers")
 
 
+# Wrap a rolling filter so each sequence is processed independently.
 def _segmented_filter(function):
+    # Apply the wrapped rolling filter to each contiguous sequence.
     @wraps(function)
     def apply(y, f, *args, msidx=None, **kwargs):
         if msidx is None:
@@ -66,6 +72,7 @@ def _segmented_filter(function):
     return apply
 
 
+# Apply the rolling kernel along the observation axis.
 def _filter(values, f):
     values, f = np.asarray(values, dtype=float), np.asarray(f, dtype=float)
     if values.ndim < 1 or not np.isfinite(values).all():
@@ -82,6 +89,7 @@ def _filter(values, f):
 apply_filter_vector = apply_filter_matrix = apply_filter_tensor = _filter
 
 
+# Calculate the kernel-weighted uncentered second moment through the current observation.
 @_segmented_filter
 def rollvar(y, f):
     """Filtered uncentered second moment, assuming a zero mean."""
@@ -89,11 +97,13 @@ def rollvar(y, f):
     return _filter(y * y, f)
 
 
+# Calculate the kernel-weighted mean through the current observation.
 @_segmented_filter
 def rollmean(y, f):
     return _filter(y, f)
 
 
+# Calculate rolling matrices of weighted cross-products through the current observation.
 @_segmented_filter
 def rollcov(y, f):
     """Filtered uncentered cross moment, assuming a zero mean."""
@@ -101,6 +111,7 @@ def rollcov(y, f):
     return _filter(np.einsum('ni,nj->nij', y, y), f)
 
 
+# Lag the observation axis and fill the leading rows with the initial value.
 def _shift(values, lag, initial):
     if isinstance(lag, bool) or not isinstance(lag, (int, np.integer)) or lag < 0:
         raise ValueError('lag must be a nonnegative integer')
@@ -112,27 +123,32 @@ def _shift(values, lag, initial):
     return result
 
 
+# Lag rolling second moments for use before the predicted observation.
 @_segmented_filter
 def predictive_rollvar(y, f, lag=0):
     return _shift(rollvar(y, f), lag, 1.0)
 
 
+# Lag rolling cross-product matrices for use before the predicted observation.
 @_segmented_filter
 def predictive_rollcov(y, f, lag=0):
     c = rollcov(y, f)
     return _shift(c, lag, np.eye(c.shape[1]))
 
 
+# Lag rolling means for use before the predicted observation.
 @_segmented_filter
 def predictive_rollmean(y, f, lag=0):
     return _shift(rollmean(y, f), lag, 0.0)
 
 
+# Keep only the diagonal entries of each covariance matrix.
 def diagonalize_covs(cov):
     """Keep the diagonal of each covariance matrix."""
     return np.eye(cov.shape[1]) * cov
 
 
+# Build exponential filter weights for the requested decay and coverage.
 def _kernel(phi, coverage):
     if not 0 < phi < 1 or not 0 < coverage < 1:
         raise ValueError("phi and phi_frac_cover must be between zero and one")
@@ -140,6 +156,7 @@ def _kernel(phi, coverage):
     return (1 - phi) * np.power(phi, np.arange(length))
 
 
+# Convert target observations to the array shape expected by the rolling estimator.
 def _target(y):
     y = np.asarray(y, dtype=float)
     if y.ndim == 2 and y.shape[1] == 1:
@@ -152,6 +169,7 @@ def _target(y):
 class _Rolling(BaseModel):
     """Common decay, warm-up and lag settings for rolling predictions."""
 
+    # Configure _Rolling with phi, phi_frac_cover, min_points and related settings.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
         _validate_window(phi, phi_frac_cover, min_points, lag)
         self.phi = phi
@@ -159,13 +177,16 @@ class _Rolling(BaseModel):
         self.min_points = min_points
         self.lag = lag
 
+    # Build the exponential kernel used by the rolling estimator.
     @property
     def _weights(self):
         return _kernel(self.phi, self.phi_frac_cover)
 
+    # Use observation history directly without fitting additional parameters.
     def estimate(self, **kwargs):
         return self
 
+    # Construct rolling risk matrices from lagged target history.
     def _risk(self, y, multiplier, inverse=False):
         """Scale only off-diagonals. Inverse volatility uses D R instead of D R D."""
         f = self._weights
@@ -186,6 +207,7 @@ class _Rolling(BaseModel):
 class RollingMean(_Rolling):
     """Lagged exponentially weighted mean with optional direction filtering."""
 
+    # Configure RollingMean with phi, phi_frac_cover, reversion and related settings.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, reversion=False,
                  min_points=10, side=None, use_var=False, lag=0):
         super().__init__(phi, phi_frac_cover, min_points, lag)
@@ -193,6 +215,7 @@ class RollingMean(_Rolling):
         self.side = side
         self.use_var = use_var
 
+    # Compute predictive moments for RollingMean from y.
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         f = self._weights
@@ -212,13 +235,16 @@ class RollingMean(_Rolling):
 class RollingVariance(_Rolling):
     """Combine a single-target mean model with lagged second moments."""
 
+    # Configure RollingVariance with base_model, phi, phi_frac_cover and related settings.
     def __init__(self, base_model, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
         super().__init__(phi, phi_frac_cover, min_points, lag)
         self.base_model = base_model
 
+    # Display the configuration or fitted parameters of RollingVariance.
     def view(self, **kwargs):
         self.base_model.view(**kwargs)
 
+    # Fit RollingVariance using y, x, t.
     def estimate(self, y, x=None, t=None, z=None, msidx=None, **kwargs):
         values = _target(y)
         f = self._weights
@@ -230,6 +256,7 @@ class RollingVariance(_Rolling):
         self.base_model.estimate(y=values, x=x, t=t, z=z, msidx=msidx, v=v)
         return self
 
+    # Compute predictive moments for RollingVariance from y, x, t.
     @_per_sequence
     def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
         values = _target(y)
@@ -249,6 +276,7 @@ class RollingInverseVolatility(_Rolling):
     risk_kind = "scaling"
     zero_signal_is_inactive = True
 
+    # Compute predictive moments for RollingInverseVolatility from y.
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         f = self._weights
@@ -263,6 +291,7 @@ class RollingInverseVolatility(_Rolling):
 class RollingCovariance(_Rolling):
     """Pair a mean model with a rolling cross-moment matrix."""
 
+    # Configure RollingCovariance with base_model, phi, phi_frac_cover and related settings.
     def __init__(self, base_model, phi=0.95, phi_frac_cover=0.95, min_points=10,
                  lag=0, diagonalize=False, reg_corr=1):
         super().__init__(phi, phi_frac_cover, min_points, lag)
@@ -272,13 +301,16 @@ class RollingCovariance(_Rolling):
             raise ValueError("reg_corr must be in [0, 1]")
         self.reg_corr = reg_corr
 
+    # Display the configuration or fitted parameters of RollingCovariance.
     def view(self, **kwargs):
         self.base_model.view(**kwargs)
 
+    # Fit RollingCovariance using y, x, t.
     def estimate(self, y, x=None, t=None, z=None, msidx=None, **kwargs):
         self.base_model.estimate(y=y, x=x, t=t, z=z, msidx=msidx)
         return self
 
+    # Compute predictive moments for RollingCovariance from y, x, t.
     @_per_sequence
     def posterior_predictive(self, y, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
         if not len(y):
@@ -293,6 +325,7 @@ class RollingInverseMultivariateVolatility(_Rolling):
     risk_kind = "scaling"
     zero_signal_is_inactive = True
 
+    # Configure RollingInverseMultivariateVolatility with phi, phi_frac_cover, min_points and related settings.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
                  lag=0, diagonalize=False, corr_mult=1):
         super().__init__(phi, phi_frac_cover, min_points, lag)
@@ -301,6 +334,7 @@ class RollingInverseMultivariateVolatility(_Rolling):
             raise ValueError("corr_mult must be in [0, 1]")
         self.corr_mult = corr_mult
 
+    # Compute predictive moments for RollingInverseMultivariateVolatility from y.
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
         risk = self._risk(y, self.corr_mult, inverse=True)
@@ -310,11 +344,13 @@ class RollingInverseMultivariateVolatility(_Rolling):
 
 
 class RollingVarianceLinearRegression(RollingVariance):
+    # Configure RollingVarianceLinearRegression with phi, phi_frac_cover, intercept.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, intercept=True):
         super().__init__(LinearRegression(intercept, min_points=51), phi, phi_frac_cover)
 
 
 class RollingVarianceStateModel(RollingVariance):
+    # Configure RollingVarianceStateModel with phi, phi_frac_cover, min_points and related settings.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
                  zero_states=None, use_var=False):
         model = StateModel(min_points, zero_states, use_var)
@@ -322,6 +358,7 @@ class RollingVarianceStateModel(RollingVariance):
 
 
 class RollingVarianceEnsembleStateModel(RollingVariance):
+    # Configure RollingVarianceEnsembleStateModel with phi, phi_frac_cover, min_points and related settings.
     def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
                  model_weights=None, use_var=False, base_models=None):
         model = EnsembleStateModel(model_weights, min_points, use_var, base_models)
@@ -343,6 +380,7 @@ class RollingPrecisionWeightedMean(BaseModel):
     ``var_floor`` is a positive floor in squared-return units.
     """
 
+    # Configure RollingPrecisionWeightedMean with phi, var_phi, phi_frac_cover and related settings.
     def __init__(self, phi=0.95, var_phi=0.95, phi_frac_cover=0.95,
                  reversion=False, min_points=10, side=None,
                  use_var=True, lag=0, var_floor=1e-12):
@@ -366,9 +404,11 @@ class RollingPrecisionWeightedMean(BaseModel):
         self.var_phi = var_phi
         self.var_floor = var_floor
 
+    # Use observation history directly without fitting additional parameters.
     def estimate(self, **kwargs):
         return self
 
+    # Compute predictive moments for RollingPrecisionWeightedMean from y, is_live.
     @_per_sequence
     def posterior_predictive(self, y, is_live=False, **kwargs):
         y = _target(y)

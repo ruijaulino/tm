@@ -2,6 +2,7 @@ import numpy as np
 from tm.base import BaseModel
 
 class StateGaussian(BaseModel):
+    # Configure StateGaussian with min_points, zero_states, diagonal_cov.
     def __init__(self, min_points = 10, zero_states = [], diagonal_cov = False):
         self.min_points = min_points
         self.states_distribution = {}
@@ -12,6 +13,7 @@ class StateGaussian(BaseModel):
         self.w_norm = 1
         self.p = 1
 
+    # Display the configuration or fitted parameters of StateGaussian.
     def view(self, plot_hist = True):
         print('StateGaussian')
         for k, v in self.states_distribution.items():
@@ -19,6 +21,7 @@ class StateGaussian(BaseModel):
             print(v)
             print()
 
+    # Fit StateGaussian using y, z.
     def estimate(self, y, z, **kwargs):
         
         assert isinstance(z, np.ndarray), "z must be a numpy array"
@@ -44,6 +47,7 @@ class StateGaussian(BaseModel):
                 else:
                     self.states_distribution.update({state: {'m':np.zeros(self.p), 'c':np.eye(self.p)}})
         
+    # Compute predictive moments for StateGaussian from y, x, t.
     def posterior_predictive(self, y=None, x=None, t=None, z=None, msidx=None, is_live=False, **kwargs):
         """
         Returns:

@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 
+# Summarize already fee-adjusted returns. Undefined Sharpes are NaN.
 def performance_summary(s, sr_mult=np.sqrt(250), pct_fee=0, view=True):
     """Summarize already fee-adjusted returns. Undefined Sharpes are NaN."""
     frame = pd.DataFrame(s)

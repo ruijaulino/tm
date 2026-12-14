@@ -9,6 +9,7 @@ from tm.models import estimators
 
 
 class BaseModelTests(unittest.TestCase):
+    # Check linear regression.
     def test_linear_regression(self):
         x = np.arange(60.)[:, None]
         model = estimators.LinearRegression().estimate(x=x, y=2 + 3 * x)
@@ -16,6 +17,7 @@ class BaseModelTests(unittest.TestCase):
         np.testing.assert_allclose(mean, 2 + 3 * x[:, 0])
         self.assertTrue((var > 0).all())
 
+    # Check short rolling regression.
     def test_short_rolling_regression(self):
         x = np.arange(10.)[:, None]
         model = estimators.RollingVarianceLinearRegression()
@@ -24,6 +26,7 @@ class BaseModelTests(unittest.TestCase):
         np.testing.assert_array_equal(mean, np.zeros(len(x)))
         np.testing.assert_array_equal(var, np.ones(len(x)))
 
+    # Check state fallback and mixture.
     def test_state_fallback_and_mixture(self):
         y = np.array([1., 3., 5., 7.])
         z = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
@@ -32,6 +35,7 @@ class BaseModelTests(unittest.TestCase):
         np.testing.assert_allclose(mean, [2.5, 0.])
         np.testing.assert_allclose(var, [2.75, 1.])
 
+    # Check predictions exclude current and future returns.
     def test_predictions_exclude_current_and_future_returns(self):
         y = np.arange(1., 101.)[:, None]
         changed = y.copy()
@@ -44,11 +48,13 @@ class BaseModelTests(unittest.TestCase):
                 for a, b in zip(first, second):
                     np.testing.assert_allclose(a[:71], b[:71])
 
+    # Check rolling mean multivariate covariance.
     def test_rolling_mean_multivariate_covariance(self):
         y = np.arange(200.).reshape(100, 2)
         _, cov = estimators.RollingMean().posterior_predictive(y)
         np.testing.assert_array_equal(cov, np.broadcast_to(np.eye(2), (100, 2, 2)))
 
+    # Check model integration.
     def test_model_integration(self):
         rng = np.random.default_rng(42)
         frame = pd.DataFrame(

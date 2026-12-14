@@ -2,6 +2,7 @@
 import numpy as np
 
 
+# Sum absolute positions or absolute position changes across assets for each row.
 def turnover(weights, sequential):
     w = np.asarray(weights, dtype=float)
     if w.ndim < 2 or not np.isfinite(w).all():
@@ -11,6 +12,7 @@ def turnover(weights, sequential):
     return np.abs(w).sum(axis=1)
 
 
+# Deduct fees with no entry charge on the first sequential observation.
 def calculate_fees(s, weights, seq_fees, pct_fee):
     """Deduct fees with no entry charge on the first sequential observation."""
     rate = np.asarray(pct_fee, dtype=float)

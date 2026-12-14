@@ -7,6 +7,7 @@ from abc import ABC, abstractmethod
 from typing import List, Union, Dict
 import tm
 
+# Propagate filtered state probabilities forward through the observation sequence.
 @jit(nopython=True)
 def hmm_forward(prob, A, P, alpha, c):
     '''
@@ -34,6 +35,7 @@ def hmm_forward(prob, A, P, alpha, c):
         alpha[i] *= c[i]
 
 # this can be compiled
+# Sample a state path backward and accumulate initial-state and transition counts.
 @jit(nopython=True)
 def hmm_backward_sample(A, alpha, z, transition_counter, init_state_counter):
     '''
@@ -75,6 +77,7 @@ def hmm_backward_sample(A, alpha, z, transition_counter, init_state_counter):
 # auxiliar function for univariate Laplace
 
 
+# Draw latent scale variables for the Laplace observation model.
 def sample_taus(x, mu, b, eps=1e-12):
     d = np.abs(x - mu)
     taus = np.empty_like(d)
@@ -99,45 +102,54 @@ def sample_taus(x, mu, b, eps=1e-12):
 # Generic emissions class!
 class HMMEmissions(ABC):
 
+    # Configure the number of Gibbs draws and the burn-in period.
     def set_gibbs_parameters(self, n_gibbs, f_burn, n_gibbs_sim = None):
         self.n_gibbs = n_gibbs
         self.f_burn = f_burn
         aux = int(self.n_gibbs*(1+self.f_burn))
         self.n_gibbs_sim = aux if n_gibbs_sim is None else n_gibbs_sim
 
+    # Provide a no-op display hook for HMMEmissions.
     def view(self, plot_hist:bool = False, **kwargs):
         """Subclasses must implement this method"""
         pass
     
+    # Return the number of hidden states.
     def get_n_states(self):
         """Subclasses must implement this method"""
         return self.n_states
     
+    # Prepare emission parameters and storage for the Gibbs sampler.
     @abstractmethod
     def gibbs_initialize(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Update emission parameters for the current Gibbs iteration.
     @abstractmethod
     def gibbs_posterior_sample(self, z:np.ndarray, y:np.ndarray, x:np.ndarray, t:np.ndarray, iteration:int, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Discard burn-in draws and summarize the retained parameter samples.
     @abstractmethod
     def gibbs_burn_and_mean(self):
         """Subclasses must implement this method"""
         pass
 
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     @abstractmethod
     def gibbs_prob(self, prob:np.ndarray, y:np.ndarray, x:np.ndarray, t:np.ndarray, iteration:int, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Evaluate the likelihood of observations under the fitted emission model.
     @abstractmethod
     def prob(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         pass    
 
+    # Compute predictive moments for HMMEmissions from next_state_prob, xq, tq.
     @abstractmethod
     def posterior_predictive(self, next_state_prob:np.ndarray, xq:np.ndarray, tq:np.ndarray, **kwargs):
     # def get_weight(self, next_state_prob:np.ndarray, xq:np.ndarray, **kwargs):
@@ -148,41 +160,49 @@ class HMMEmissions(ABC):
 # Generic base univariate emission class!
 class uHMMBaseEmission(ABC):
 
+    # Configure the number of Gibbs draws and the burn-in period.
     def set_gibbs_parameters(self, n_gibbs, f_burn, n_gibbs_sim = None):
         self.n_gibbs = n_gibbs
         self.f_burn = f_burn
         aux = int(self.n_gibbs*(1+self.f_burn))
         self.n_gibbs_sim = aux if n_gibbs_sim is None else n_gibbs_sim
 
+    # Provide a no-op display hook for uHMMBaseEmission.
     def view(self, plot_hist:bool = False, plot:bool = False, **kwargs):
         """Subclasses must implement this method"""
         pass
         
+    # Prepare emission parameters and storage for the Gibbs sampler.
     @abstractmethod
     def gibbs_initialize(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Update emission parameters for the current Gibbs iteration.
     @abstractmethod
     def gibbs_posterior_sample(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, iteration:int, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Discard burn-in draws and summarize the retained parameter samples.
     @abstractmethod
     def gibbs_burn_and_mean(self):
         """Subclasses must implement this method"""
         pass
 
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     @abstractmethod
     def gibbs_prob(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, iteration:int, **kwargs):
         """Subclasses must implement this method"""
         pass
 
+    # Evaluate the likelihood of observations under the fitted emission model.
     @abstractmethod
     def prob(self, y:np.ndarray, x:np.ndarray, t:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         pass    
 
+    # Compute the emission mean and variance from the fitted parameters.
     @abstractmethod
     def posterior_moments(self, **kwargs):
     # def get_weight(self, next_state_prob:np.ndarray, xq:np.ndarray, **kwargs):
@@ -192,6 +212,7 @@ class uHMMBaseEmission(ABC):
 # Univariate emission models...
 
 class uBaseLaplaceEmission(uHMMBaseEmission):
+    # Configure uBaseLaplaceEmission with n_gibbs, f_burn, min_points_update.
     def __init__(self, n_gibbs:int = 1000, f_burn:float = 0.1, min_points_update = 5):
         self.LOWER = 1e-16
         self.n_gibbs = n_gibbs
@@ -199,6 +220,7 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
         self.n_gibbs_sim = int(self.n_gibbs*(1+self.f_burn))
         self.min_points_update = min_points_update
 
+    # Display the configuration or fitted parameters of uBaseLaplaceEmission.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print()
         print('uBaseLaplaceEmission')
@@ -207,6 +229,7 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
         print()
         pass
     
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uBaseLaplaceEmission only work for univariate observations"
@@ -232,6 +255,7 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
         self.prev_alphan = self.alpha0
         self.prev_betan = self.beta0
         
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -271,12 +295,14 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
             self.prev_alphan = alpha
             self.prev_betan = beta
                 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_b = self.gibbs_b[-self.n_gibbs:] 
         self.mean = np.mean(self.gibbs_mean)
         self.b = np.mean(self.gibbs_b)
         
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -290,6 +316,7 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
         out[out < self.LOWER] = self.LOWER
         return out
     
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -300,12 +327,14 @@ class uBaseLaplaceEmission(uHMMBaseEmission):
         out /= (2*self.b)
         return out
 
+    # Compute the emission mean and variance from the fitted parameters.
     def posterior_moments(self, **kwargs):
         return self.mean, 2*self.b*self.b
     
 
 
 class uBaseGaussianEmission(uHMMBaseEmission):
+    # Configure uBaseGaussianEmission with n_gibbs, f_burn, min_points_update and related settings.
     def __init__(self, 
                  n_gibbs:int = 1000, 
                  f_burn:float = 0.1, 
@@ -317,6 +346,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
         self.n_gibbs_sim = int(self.n_gibbs*(1+self.f_burn))
         self.min_points_update = min_points_update
 
+    # Display the configuration or fitted parameters of uBaseGaussianEmission.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print()
         print('uBaseGaussianEmission')
@@ -325,6 +355,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
         print()
         pass
             
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uBaseGaussianEmission only work for univariate observations"
@@ -353,6 +384,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
         self.prev_an = self.a0
         self.prev_bn = self.b0
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -389,12 +421,14 @@ class uBaseGaussianEmission(uHMMBaseEmission):
             self.prev_bn = bn
             self.gibbs_var[iteration] = np.maximum(1 / np.random.gamma(an, 1 / bn), 1e-12) # need to clip this..
 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_var = self.gibbs_var[-self.n_gibbs:] 
         self.mean = np.mean(self.gibbs_mean)
         self.var = np.mean(self.gibbs_var)
     
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -408,6 +442,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
         out[out < self.LOWER] = self.LOWER
         return out
     
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -418,6 +453,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
         out /= np.sqrt(2*np.pi*self.var)
         return out
     
+    # Compute the emission mean and variance from the fitted parameters.
     def posterior_moments(self, **kwargs):
         return self.mean, self.var
     
@@ -425,6 +461,7 @@ class uBaseGaussianEmission(uHMMBaseEmission):
 
 
 class uBaseGaussianMixtureEmission(uHMMBaseEmission):
+    # Configure uBaseGaussianMixtureEmission with k_components, n_gibbs, f_burn and related settings.
     def __init__(self, 
                  k_components:int = 2, 
                  n_gibbs:int = 1000, 
@@ -439,12 +476,14 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
         self.n_gibbs_sim = int(self.n_gibbs*(1+self.f_burn))
         self.min_points_update = min_points_update
 
+    # Display the configuration or fitted parameters of uBaseGaussianMixtureEmission.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print('uBaseGaussianMixtureEmission')
         print('phi: ', self.phi)
         print('means: ', self.mean)
         print('scales: ', np.sqrt(self.var))
 
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uGaussianMixtureEmissions only work for univariate observations"
@@ -478,6 +517,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
         
         self.prev_n_count = np.ones(self.k_components)
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -542,6 +582,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
             self.gibbs_phi[iteration] = np.random.dirichlet(n_count + 1)
             self.prev_n_count = n_count
                 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_var = self.gibbs_var[-self.n_gibbs:] 
@@ -554,6 +595,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
         self.k_mean = np.dot(self.mean,self.phi)
         self.k_var = np.dot(self.var, self.phi)
         
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -568,6 +610,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
         out[out < self.LOWER] = self.LOWER
         return out
     
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -580,6 +623,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
         out[out < self.LOWER] = self.LOWER
         return out
 
+    # Compute the emission mean and variance from the fitted parameters.
     def posterior_moments(self, **kwargs):
         return self.k_mean, self.k_var
     
@@ -587,6 +631,7 @@ class uBaseGaussianMixtureEmission(uHMMBaseEmission):
 
 
 class uBaseLREmission(uHMMBaseEmission):
+    # Configure uBaseLREmission with n_gibbs, f_burn, min_points_update and related settings.
     def __init__(self, 
                  n_gibbs:int = 1000, 
                  f_burn:float = 0.1, 
@@ -598,6 +643,7 @@ class uBaseLREmission(uHMMBaseEmission):
         self.n_gibbs_sim = int(self.n_gibbs*(1+self.f_burn))
         self.min_points_update = min_points_update
 
+    # Display the configuration or fitted parameters of uBaseLREmission.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print()
         print('uBaseLREmission')
@@ -608,6 +654,7 @@ class uBaseLREmission(uHMMBaseEmission):
         
 
             
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, x:np.ndarray, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uBaseGaussianEmission only work for univariate observations"
@@ -639,6 +686,7 @@ class uBaseLREmission(uHMMBaseEmission):
         self.prev_wn = np.zeros(x.shape[1])
         self.prev_Psin = self.Psi0
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, y:np.ndarray, x:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -689,6 +737,7 @@ class uBaseLREmission(uHMMBaseEmission):
             self.gibbs_var[iteration] = 1 / np.random.gamma(an, 1 / bn)  
 
 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_b = self.gibbs_b[-self.n_gibbs:]
         self.gibbs_w = self.gibbs_w[-self.n_gibbs:]
@@ -697,6 +746,7 @@ class uBaseLREmission(uHMMBaseEmission):
         self.w = np.mean(self.gibbs_w, axis = 0)
         self.var = np.mean(self.gibbs_var)
     
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, y:np.ndarray, x:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -711,6 +761,7 @@ class uBaseLREmission(uHMMBaseEmission):
         out[out < self.LOWER] = self.LOWER
         return out
     
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, x:np.ndarray, **kwargs):
         '''
         '''
@@ -721,6 +772,7 @@ class uBaseLREmission(uHMMBaseEmission):
         out /= np.sqrt(2*np.pi*self.var)
         return out
     
+    # Compute the emission mean and variance from the fitted parameters.
     def posterior_moments(self, xq:np.ndarray, **kwargs):
         return self.b+np.dot(self.w, xq), self.var
     
@@ -731,6 +783,7 @@ class uBaseLREmission(uHMMBaseEmission):
 
 # Generic univariate emissions          
 class uHMMEmissions(HMMEmissions):
+    # Configure uHMMEmissions with emissions, n_gibbs, f_burn and related settings.
     def __init__(self, 
                  emissions:List[uHMMBaseEmission], 
                  n_gibbs:int = 1000, 
@@ -745,11 +798,13 @@ class uHMMEmissions(HMMEmissions):
         self.min_points_update = min_points_update
         self.n_states = len(self.emissions)
     
+    # Display the configuration or fitted parameters of uHMMEmissions.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print('uHMMEmissions')
         for emission in self.emissions:
             emission.view(plot_hist = plot_hist, plot = plot)
     
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y:np.ndarray, x:np.ndarray, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uHMMEmissions only work for univariate observations"
@@ -757,6 +812,7 @@ class uHMMEmissions(HMMEmissions):
         for emission in self.emissions:
             emission.gibbs_initialize(y = y, x = x)
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, z:np.ndarray, y:np.ndarray, x:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -774,10 +830,12 @@ class uHMMEmissions(HMMEmissions):
             idx_states = np.where(z == s)[0]              
             emission.gibbs_posterior_sample(y = y[idx_states], x = x[idx_states] if x is not None else x, iteration = iteration)
             
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         for s, emission in enumerate(self.emissions):
             emission.gibbs_burn_and_mean()
                 
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, prob:np.ndarray, y:np.ndarray, x:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -790,6 +848,7 @@ class uHMMEmissions(HMMEmissions):
         for s, emission in enumerate(self.emissions):
             prob[:, s] = emission.gibbs_prob(y = y, x = x, iteration = iteration)
         
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, x:np.ndarray, **kwargs):
         '''
         '''
@@ -801,6 +860,7 @@ class uHMMEmissions(HMMEmissions):
             prob[:, s] = emission.prob(y = y, x = x)
         return prob
 
+    # Compute predictive moments for uHMMEmissions from next_state_prob, xq.
     def posterior_predictive(self, next_state_prob:np.ndarray, xq:np.ndarray, **kwargs):
         
         mix_mean, mix_var = 0, 0
@@ -811,10 +871,12 @@ class uHMMEmissions(HMMEmissions):
         return mix_mean, mix_var
 
     # later delete
+    # Return the number of hidden states.
     def get_n_states(self):
         """Subclasses must implement this method"""
         return self.n_states
     
+    # Configure the number of Gibbs draws and the burn-in period.
     def set_gibbs_parameters(self, n_gibbs, f_burn, n_gibbs_sim = None):
         self.n_gibbs = n_gibbs
         self.f_burn = f_burn
@@ -827,6 +889,7 @@ class uHMMEmissions(HMMEmissions):
         
 
 class HMM(BaseModel):
+    # Configure HMM with emissions, n_gibbs, f_burn and related settings.
     def __init__(
                 self,
                 emissions:HMMEmissions,
@@ -868,10 +931,12 @@ class HMM(BaseModel):
         # A initial mass (persistency)
         self.INIT_MASS = 0.9
 
+    # Assign the supplied parameters to the hidden-state model.
     def set_parameters(self, A, P):
         self.A = A
         self.P = P
 
+    # Display the configuration or fitted parameters of HMM.
     def view(self, plot_hist = False, plot = False, **kwargs):
         '''
         plot_hist: if true, plot histograms, otherwise just show the parameters
@@ -903,6 +968,7 @@ class HMM(BaseModel):
             plt.show()
         self.emissions.view(plot_hist = plot_hist, plot = plot)
 
+    # Construct Dirichlet prior parameters for state transitions.
     def transitions_dirichlet_priors(self):
         alphas = []
         for s in range(self.n_states):
@@ -913,6 +979,7 @@ class HMM(BaseModel):
             alphas.append(tmp)
         return alphas
     
+    # Fit HMM using y, x, t.
     def estimate(self, y:np.ndarray, x:np.ndarray = None, t:np.ndarray = None, msidx = None, **kwargs):   
         # **
         # number of observations
@@ -1039,6 +1106,7 @@ class HMM(BaseModel):
         # self.view(True)
 
 
+    # Compute predictive moments for HMM from y, x, t.
     def posterior_predictive(self, y:np.ndarray, x:np.ndarray = None, t:np.ndarray = None, msidx:np.ndarray = None, **kwargs):
         
     
@@ -1138,6 +1206,7 @@ class HMM(BaseModel):
     #     return self.emissions.get_weight(next_state_prob = next_state_prob, xq = xq)
 
 class uGaussianEmissions(HMMEmissions):
+    # Configure uGaussianEmissions with n_states, n_gibbs, f_burn and related settings.
     def __init__(self, n_states = 2, n_gibbs:int = 1000, f_burn:float = 0.1, min_points_update = 5, normalize = True):
         self.LOWER = 1e-16
         self.n_gibbs = n_gibbs
@@ -1155,10 +1224,12 @@ class uGaussianEmissions(HMMEmissions):
         self.normalize = normalize
         self.w_norm = 1
 
+    # Assign the supplied parameters to the hidden-state model.
     def set_parameters(self, mean, var):
         self.mean = mean
         self.var = var
     
+    # Display the configuration or fitted parameters of uGaussianEmissions.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print('uGaussianEmissions')
         print('mean: ', self.mean)
@@ -1190,6 +1261,7 @@ class uGaussianEmissions(HMMEmissions):
             plt.grid(True)
             plt.show()            
             
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uGaussianEmissions only work for univariate observations"
@@ -1221,6 +1293,7 @@ class uGaussianEmissions(HMMEmissions):
         self.prev_an = np.copy(self.a0)
         self.prev_bn = np.copy(self.b0)
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, z:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -1265,6 +1338,7 @@ class uGaussianEmissions(HMMEmissions):
                 self.prev_bn[s] = bn
                 self.gibbs_var[iteration, s] = 1 / np.random.gamma(an, 1 / bn)  
 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_var = self.gibbs_var[-self.n_gibbs:] 
@@ -1272,6 +1346,7 @@ class uGaussianEmissions(HMMEmissions):
         self.var = np.mean(self.gibbs_var, axis = 0)
         self.w_norm = np.max(np.abs(self.mean) / self.var)
     
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, prob:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -1286,6 +1361,7 @@ class uGaussianEmissions(HMMEmissions):
             prob[:, s] /= np.sqrt(2*np.pi*self.gibbs_var[iteration-1, s])
         #prob[prob<self.LOWER] = 0
     
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -1298,12 +1374,14 @@ class uGaussianEmissions(HMMEmissions):
             prob[:, s] /= np.sqrt(2*np.pi*self.var[s])
         return prob
 
+    # Compute predictive moments for uGaussianEmissions from next_state_prob.
     def posterior_predictive(self, next_state_prob:np.ndarray, **kwargs):
         mix_mean = np.dot(next_state_prob, self.mean)
         mix_var = np.dot(next_state_prob, self.var + self.mean*self.mean)
         return mix_mean, mix_var
 
 class uLaplaceEmissions(HMMEmissions):
+    # Configure uLaplaceEmissions with n_states, n_gibbs, f_burn and related settings.
     def __init__(self, n_states = 2, n_gibbs:int = 1000, f_burn:float = 0.1, min_points_update = 5):
         self.LOWER = 1e-16
         self.n_gibbs = n_gibbs
@@ -1319,10 +1397,12 @@ class uLaplaceEmissions(HMMEmissions):
         self.prev_mn, self.prev_Vn = None, None
         self.prev_vn, self.prev_Sn = None, None 
 
+    # Assign the supplied parameters to the hidden-state model.
     def set_parameters(self, mean, var):
         self.mean = mean
         self.var = var
     
+    # Display the configuration or fitted parameters of uLaplaceEmissions.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print('uLaplaceEmissions')
         print('mean: ', self.mean)
@@ -1333,6 +1413,7 @@ class uLaplaceEmissions(HMMEmissions):
             plt.legend()
             plt.show()
     
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uGaussianEmissions only work for univariate observations"
@@ -1358,6 +1439,7 @@ class uLaplaceEmissions(HMMEmissions):
         self.prev_alphan = self.alpha0*np.ones(self.n_states)
         self.prev_betan = self.beta0*np.ones(self.n_states)
         
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, z:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -1403,12 +1485,14 @@ class uLaplaceEmissions(HMMEmissions):
                 
                 
                 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_b = self.gibbs_b[-self.n_gibbs:] 
         self.mean = np.mean(self.gibbs_mean, axis = 0)
         self.b = np.mean(self.gibbs_b, axis = 0)
         
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, prob:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -1423,6 +1507,7 @@ class uLaplaceEmissions(HMMEmissions):
             prob[:, s] /= (2*self.gibbs_b[iteration-1, s])
         prob[prob < self.LOWER] = self.LOWER
         
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -1435,6 +1520,7 @@ class uLaplaceEmissions(HMMEmissions):
             prob[:, s] /= (2*self.b[s])
         return prob
 
+    # Compute predictive moments for uLaplaceEmissions from next_state_prob.
     def posterior_predictive(self, next_state_prob:np.ndarray, **kwargs):
         mix_mean = np.dot(next_state_prob, self.mean)
         mix_var = np.dot(next_state_prob, 2*self.b*self.b + self.mean*self.mean)
@@ -1442,6 +1528,7 @@ class uLaplaceEmissions(HMMEmissions):
 
 
 class uGaussianMixtureEmissions(HMMEmissions):
+    # Configure uGaussianMixtureEmissions with n_states, k_components, n_gibbs and related settings.
     def __init__(self, 
                  n_states:int = 2, 
                  k_components:int = 2, 
@@ -1468,6 +1555,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
         self.prev_mn, self.prev_Vn = None, None
         self.prev_vn, self.prev_Sn = None, None 
     
+    # Display the configuration or fitted parameters of uGaussianMixtureEmissions.
     def view(self, plot_hist = False, plot = False, **kwargs):
         print('uGaussianMixtureEmissions')
         print('phi: ', self.phi)
@@ -1490,6 +1578,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
                 plt.legend()
                 plt.show()
                 
+    # Prepare emission parameters and storage for the Gibbs sampler.
     def gibbs_initialize(self, y, **kwargs):
         if y.ndim == 2:
             assert y.shape[1] == 1, "uGaussianMixtureEmissions only work for univariate observations"
@@ -1523,6 +1612,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
         
         self.prev_n_count = np.ones(self.k_components)
 
+    # Update emission parameters for the current Gibbs iteration.
     def gibbs_posterior_sample(self, z:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         y: current set of observations
@@ -1591,6 +1681,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
                 self.gibbs_phi[iteration, s] = np.random.dirichlet(n_count + 1)
                 self.prev_n_count = n_count
                 
+    # Discard burn-in draws and summarize the retained parameter samples.
     def gibbs_burn_and_mean(self):
         self.gibbs_mean = self.gibbs_mean[-self.n_gibbs:]
         self.gibbs_var = self.gibbs_var[-self.n_gibbs:] 
@@ -1604,6 +1695,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
         self.k_var = np.sum(self.var*self.phi, axis = 1)
         
     
+    # Evaluate emission likelihoods using parameters from the specified Gibbs iteration.
     def gibbs_prob(self, prob:np.ndarray, y:np.ndarray, iteration:int, **kwargs):
         '''
         changes prob array in place
@@ -1624,6 +1716,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
         prob[prob < self.LOWER] = self.LOWER
 
                 
+    # Evaluate the likelihood of observations under the fitted emission model.
     def prob(self, y:np.ndarray, **kwargs):
         '''
         '''
@@ -1640,6 +1733,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
         prob[prob < self.LOWER] = self.LOWER
         return prob
 
+    # Compute predictive moments for uGaussianMixtureEmissions from next_state_prob.
     def posterior_predictive(self, next_state_prob:np.ndarray, **kwargs):
         mix_mean = np.dot(next_state_prob, self.k_mean)
         mix_var = np.dot(next_state_prob, self.k_var + self.k_mean*self.k_mean)
@@ -1658,6 +1752,7 @@ class uGaussianMixtureEmissions(HMMEmissions):
 
 
 class FastTFHMM(BaseModel):
+    # Configure FastTFHMM with p.
     def __init__(
                 self,
                 p = 0.97,
@@ -1673,12 +1768,14 @@ class FastTFHMM(BaseModel):
         self.A = np.array([[p, 1-p],[1-p, p]])
         self.hmm.set_parameters(A = self.A, P = self.P)
 
+    # Display the configuration or fitted parameters of FastTFHMM.
     def view(self, **kwargs):
         '''
         plot_hist: if true, plot histograms, otherwise just show the parameters
         '''
         self.hmm.view()
 
+    # Fit FastTFHMM using y.
     def estimate(self, y, **kwargs):
         if y.ndim == 2:
             y = y[:,0]
@@ -1691,12 +1788,14 @@ class FastTFHMM(BaseModel):
         var[1] = np.var(y[~idx])
         self.hmm.emissions.set_parameters(mean = mean, var = var)
 
+    # Compute predictive moments for FastTFHMM from y.
     def posterior_predictive(self, y, **kwargs):
         return self.hmm.posterior_predictive(y = y)
 
 
 # simple test
 if __name__ == '__main__':
+    # Simulate a hidden-state sequence and its observations.
     def simulate_hmm(n, A, mean, var):
         states = np.arange(A.shape[0], dtype = int)
         z = np.zeros(n, dtype = int)

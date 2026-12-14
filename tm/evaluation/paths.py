@@ -8,10 +8,12 @@ from .costs import calculate_fees
 from .metrics import performance_summary
 
 
+# Sort the reporting dates and select the requested date range.
 def _window(frame, start, end):
     return frame.sort_index().loc[start or None:end or None]
 
 
+# Extract returns, asset positions and strategy weights for valid dates.
 def _observations(data):
     valid = data.valid
     dates = data.index()[valid]
@@ -19,6 +21,7 @@ def _observations(data):
     return pd.Series(data.s[valid], index=dates), weights, pd.Series(data.sw[valid], index=dates)
 
 
+# Build one observed return per instrument and date on the reporting calendar.
 def _asset_returns(dataset, index):
     """Build one observed return per instrument and date on the reporting calendar."""
     assets = {}
@@ -37,6 +40,7 @@ def _asset_returns(dataset, index):
     return pd.DataFrame(assets, index=index)
 
 
+# Return one path's returns, exposures and allocations.
 def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplier=1.,
                      normalize_sw=False, resample_to="B", net_assets=False,
                      start_date="", end_date=""):
@@ -96,6 +100,7 @@ def portfolio_report(dataset, pct_fee=0., seq_fees=False, use_pw=True, multiplie
 class Paths(list):
     """Collection of datasets. Numeric methods can run without plots."""
 
+    # Register the supplied item in the collection.
     def add(self, dataset):
         if isinstance(dataset, Data):
             wrapped = Dataset()
@@ -103,6 +108,7 @@ class Paths(list):
             dataset = wrapped
         self.append(dataset)
 
+    # Align path returns, calculate summary statistics and run bootstrap validation.
     def _finish(self, results, sr_mult, n_boot, block_size, alpha, alpha_n, seed, view, simple=False):
         if not results:
             raise ValueError("No paths to process")
@@ -122,6 +128,7 @@ class Paths(list):
                 returns_distribution(frame.stack().values)
         return frame
 
+    # Deduct strategy fees and summarize the selected strategy across paths.
     def post_process(self, pct_fee=0., seq_fees=False, sr_mult=np.sqrt(250), n_boot=DEFAULT_VALIDATION_DRAWS,
                      block_size=20, alpha=0.05, alpha_n=1000, key=None, start_date="",
                      end_date="", simple_view=False, view=True, seed=None):
@@ -142,6 +149,7 @@ class Paths(list):
             visualize_weights(np.stack(arrays, axis=2), out.index, list(positions[0].columns))
         return out
 
+    # Build one portfolio report per path and summarize the resulting returns.
     def portfolio_post_process(self, pct_fee=0., seq_fees=False, sr_mult=np.sqrt(250),
                                n_boot=DEFAULT_VALIDATION_DRAWS, block_size=20, alpha=0.05, alpha_n=1000,
                                view_weights=True, use_pw=True, multiplier=1, start_date="",

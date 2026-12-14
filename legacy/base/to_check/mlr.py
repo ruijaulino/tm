@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from sklearn.cluster import KMeans
 from scipy.special import logsumexp
 
+# Fit weighted least squares using centered inputs to recover the intercept.
 def wls_centered_intercept(X, y, w):
     """
     Weighted least squares with a centered intercept.
@@ -56,6 +57,7 @@ class MLR(BaseModel):
     jitter : float               PSD jitter for C_k
     ridge_wls : float            tiny ridge for WLS if needed
     """
+    # Configure MLR with n_experts, cov_type, n_init_kmeans and related settings.
     def __init__(self, n_experts=2, cov_type='full', n_init_kmeans=10,
                  n_iter=200, tol=1e-6, random_state=42, jitter=1e-8):
         assert n_experts > 1
@@ -78,6 +80,7 @@ class MLR(BaseModel):
         self.sigma2s = None      # (K,)
         self.loglik_ = None
 
+    # Display the configuration or fitted parameters of MLR.
     def view(self, plot = False, **kwargs):
         print('** Mixture of Linear Regression Experts **')
         for k in range(self.K):
@@ -105,6 +108,7 @@ class MLR(BaseModel):
         print()        
         
     # ---------- initialization via k-means on [X | y]
+    # Initialize mixture components before expectation-maximization.
     def _initialize(self, x, y):
         n, d = x.shape
         Z = np.hstack([x, y.reshape(-1, 1)])
@@ -155,6 +159,7 @@ class MLR(BaseModel):
             self.sigma2s[k] = float(sig2)
 
     # ---------- log gate density per point and component
+    # Evaluate the gating terms on the log scale.
     def _log_gate(self, x):
         n, d = x.shape
         logp = np.empty((n, self.K))
@@ -180,6 +185,7 @@ class MLR(BaseModel):
         return logp
 
     # ---------- log expert density per point and component
+    # Evaluate the conditional log likelihood under each expert.
     def _log_expert(self, x, y):
         n = x.shape[0]
         logp = np.empty((n, self.K))
@@ -190,6 +196,7 @@ class MLR(BaseModel):
         return logp
 
     # ---------- one E-step
+    # Compute posterior expert responsibilities for the observations.
     def _e_step(self, x, y):
         log_prior = np.log(np.maximum(self.pis, 1e-16))[None, :]
         log_gate = self._log_gate(x)
@@ -200,6 +207,7 @@ class MLR(BaseModel):
         return r, ll.sum()
 
     # ---------- one M-step
+    # Update mixture parameters using the current expert responsibilities.
     def _m_step(self, x, y, r):
         n, d = x.shape
         nk = r.sum(axis=0) + 1e-12
@@ -230,6 +238,7 @@ class MLR(BaseModel):
             self.sigma2s[k] = float(max(sig2, 1e-12))
 
     # ---------- public API
+    # Fit MLR using y, x.
     def estimate(self, y, x, **kwargs):
         x = np.asarray(x, dtype=float)
         y = np.asarray(y, dtype=float).reshape(-1)
@@ -249,6 +258,7 @@ class MLR(BaseModel):
 
         return self
 
+    # Compute mixture component probabilities for new inputs.
     def predict_proba(self, x):
         x = np.asarray(x, dtype=float)
         # conditional gate weights p(z=k | x) (i.e., gating network at test time)
@@ -258,6 +268,7 @@ class MLR(BaseModel):
         return np.exp(log_gamma - logsumexp(log_gamma, axis=1, keepdims=True))
 
 
+    # Compute predictive variance across the fitted mixture.
     def predict_var(self, X):
         """
         Predictive variance via law of total variance:
@@ -270,6 +281,7 @@ class MLR(BaseModel):
         comp_var = np.array([self.sigma2s[k] for k in range(self.K)])[None, :]
         return (gamma * (comp_var + (mus - mix_mean)**2)).sum(axis=1)
 
+    # Compute predictive moments for MLR from x.
     def posterior_predictive(self, x, **kwargs):
         '''
         x: numpy (m, p) array

@@ -11,6 +11,7 @@ from ..containers import Data
 from ..constants import Y_LIVE_VALUE, T_LIVE_VALUE
 
 
+# Smooth successive observations with an exponential moving average.
 def ema(x, alpha=0):
     x = np.asarray(x, dtype=float)
     if x.ndim != 1:
@@ -30,6 +31,7 @@ def ema(x, alpha=0):
 
 class Model:
 
+    # Configure Model with base_model, transforms, allocation and related settings.
     def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_alpha=0):
         self.base_model = copy.deepcopy(base_model)
         self.transforms = Transforms() if transforms is None else copy.deepcopy(transforms)
@@ -42,34 +44,43 @@ class Model:
         self.needed_columns = None
         self._is_estimated = False
 
+    # Read the allocation's fitted position scale.
     @property
     def k(self):
         return self.allocation.k
 
+    # Set the allocation's position scale.
     def set_k(self, k):
         if not np.isfinite(k) or k <= 0:
             raise ValueError("k must be positive and finite")
         self.allocation.k = k
 
+    # Set the external multiplier applied to position sizing.
     def set_external_multiplier(self, v):
         self.allocation.set_external_multiplier(v)
 
+    # Return the model's leverage scaling factor.
     @property
     def leverage_scale(self):
         return self.allocation.leverage_scale
 
+    # Create an independent copy including nested state.
     def copy(self):
         return copy.deepcopy(self)
 
+    # Install a copy of the estimator for this strategy.
     def set_base_model(self, base_model:BaseModel):
         self.base_model = copy.deepcopy(base_model)
 
+    # Install the input and target transformations for this strategy.
     def set_transforms(self, transforms:Transforms):
         self.transforms = copy.deepcopy(transforms)
 
+    # Install the allocation rule for this strategy.
     def set_allocation(self, allocation:Allocation):
         self.allocation = copy.deepcopy(allocation)
 
+    # Display the configuration or fitted parameters of Model.
     def view(self, plot = False, **kwargs):
         print()
         print()
@@ -82,22 +93,27 @@ class Model:
         print()
         print()
 
+    # Fit the configured transformations on the training data.
     def estimate_transforms(self, data:Data):
         self._validate_target_transform()
         self.transforms.estimate(data)
 
+    # Check that the estimator supports the configured target transformation.
     def _validate_target_transform(self):
         if (getattr(self.base_model, "risk_kind", "covariance") == "scaling"
                 and self.transforms.y_transform is not None):
             raise ValueError("Risk-scaling models require returns in their original units. Remove the target transform.")
 
+    # Apply the fitted transformation to the supplied inputs.
     def transform(self, data:Data):
         self._validate_target_transform()
         return self.transforms.transform(data)
 
+    # Fit the return estimator on the prepared inputs.
     def estimate_base_model(self, data:Data):
         self.base_model.estimate(**data.as_dict())
 
+    # Calibrate position sizing from fitted predictive moments in the original target units.
     def estimate_allocation(self, data:Data):
         # get predictive distribution on training data to get a measure of weight variation
         mu, cov = self.base_model.posterior_predictive(**data.as_dict())
@@ -110,6 +126,7 @@ class Model:
         mu, cov = self.transforms.scale_back_moments(mu, cov)
         self.allocation.estimate(mu, cov, **self._risk_options(mu))
 
+    # Supply risk-matrix semantics and any inactive-signal mask to the allocator.
     def _risk_options(self, mu):
         if isinstance(self.allocation, Optimal):
             options = {"risk_kind": getattr(self.base_model, "risk_kind", "covariance")}
@@ -118,6 +135,7 @@ class Model:
             return options
         return {}
 
+    # Fit transformations, the return estimator and the allocation rule on the training series.
     def estimate(self, data:Data):
 
         if data.empty:
@@ -131,6 +149,7 @@ class Model:
         self._is_estimated = True
         return self
 
+    # Compute positions from the estimator and allocation settings.
     def _weights(self, data, live=False):
         if not self._is_estimated or data.empty:
             raise ValueError("Need a fitted model and nonempty data")
@@ -167,6 +186,7 @@ class Model:
                 w[segment[1:]] *= gate[:, None]
         return w
 
+    # Write positions and realized strategy returns into the supplied observations.
     def evaluate(self, data):
         if data.empty:
             return data
@@ -176,9 +196,11 @@ class Model:
         data.evaluated[:] = True
         return data
 
+    # Compute the latest position using the supplied observation history.
     def live(self, data, **kwargs):
         return self._weights(data, live=True)[-1].copy()
 
+    # Serialize the fitted model and its configuration to disk.
     def save(self, filepath):
         with open(filepath, 'wb') as f:
             pickle.dump(self, f, pickle.HIGHEST_PROTOCOL)

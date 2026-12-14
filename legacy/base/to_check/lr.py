@@ -5,12 +5,14 @@ from scipy.stats.mstats import winsorize
 
 
 class LinRegr(BaseModel):
+    # Configure LinRegr with intercept, winsorize_quantile.
     def __init__(self, intercept = True, winsorize_quantile = 0):
         self.intercept = intercept
         self.w = None
         self.v = 1
         self.winsorize_quantile = winsorize_quantile
 
+    # Display the configuration or fitted parameters of LinRegr.
     def view(self, plot = False, **kwargs):
         print('** Linear Regression **')
         print('Weights: ', self.w)
@@ -21,6 +23,7 @@ class LinRegr(BaseModel):
             plt.grid(True)
             plt.show()
 
+    # Fit LinRegr using y, x.
     def estimate(self, y, x, **kwargs):
         '''
         y: numpy (n, ) array with targets
@@ -41,6 +44,7 @@ class LinRegr(BaseModel):
             self.w = np.linalg.solve(R, Q.T @ y)
             self.v = np.var(y - x @ self.w)
 
+    # Compute predictive moments for LinRegr from x.
     def posterior_predictive(self, x, **kwargs):
         '''
         x: numpy (m, p) array
@@ -55,6 +59,7 @@ class LinRegr(BaseModel):
         else:
             return np.zeros(n, dtype = np.float64), self.v*np.ones_like(m, dtype = np.float64)
 
+# Run the exploratory regression example.
 def dev():
     
     np.random.seed(0)
@@ -99,6 +104,7 @@ def dev():
 
 
 
+# Exercise the regression implementation on example data.
 def test():
     np.random.seed(0)
     y = np.random.normal(0, 1, 1000)

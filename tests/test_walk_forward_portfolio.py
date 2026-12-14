@@ -5,6 +5,7 @@ import tm
 from tm.models.estimators import LinearRegression
 
 
+# Check walk forward live positions and netted portfolio.
 def test_walk_forward_live_positions_and_netted_portfolio():
     dates = pd.bdate_range("2024-01-02", periods=12)
     training_signal = np.array([1, -1, 1, -1, 1, -1])

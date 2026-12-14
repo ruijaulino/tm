@@ -6,6 +6,7 @@ import warnings
 # numerical routines for bayesian linear regression
 
 class CoreBayesLinRegr:
+    # Configure CoreBayesLinRegr with intercept, n_iter, tol and related settings.
     def __init__(self, 
                  intercept = True, 
                  n_iter = 5000, 
@@ -19,6 +20,7 @@ class CoreBayesLinRegr:
         # to be computed
         self.w, self.b, self.a, self.S = None, None, None, None
 
+    # Display the configuration or fitted parameters of CoreBayesLinRegr.
     def view(self, plot = False, **kwargs):
         print('** Bayes Linear Regression **')
         print('Weights: ', self.w)
@@ -57,6 +59,7 @@ class CoreBayesLinRegr:
             plt.show()    
         return self
         
+    # Fit CoreBayesLinRegr using y, x, v.
     def estimate(self, y, x, v = None, **kwargs):
         '''
         y: numpy (n, ) array with targets
@@ -241,6 +244,7 @@ class CoreBayesLinRegr:
             raise Exception('Error in computing evidence parameters. ')
         return self
     
+    # Compute predictive moments for CoreBayesLinRegr from x, v.
     def posterior_predictive(self, x, v = None, **kwargs):
         '''
         x: numpy (m, p) array
@@ -260,6 +264,7 @@ class CoreBayesLinRegr:
         return m, v
 
 class BayesLinRegr(BaseModel):
+    # Configure BayesLinRegr with w_quantile, max_w, intercept and related settings.
     def __init__(self, 
                  w_quantile:float = 0.9, 
                  max_w:float = 1, 
@@ -276,13 +281,16 @@ class BayesLinRegr(BaseModel):
         self.w_norm = 1
         self.post_w_norm = post_w_norm
 
+    # Display the configuration or fitted parameters of BayesLinRegr.
     def view(self, plot = False, **kwargs):
         self.core_regr.view(plot = plot)
 
+    # Fit BayesLinRegr using y, x.
     def estimate(self, y, x, **kwargs):        
         # base model estimate
         self.core_regr.estimate(y = y, x = x)
         
+    # Compute predictive moments for BayesLinRegr from x.
     def posterior_predictive(self, x, **kwargs):
         '''
         approximate with normal
@@ -290,6 +298,7 @@ class BayesLinRegr(BaseModel):
         m, v = self.core_regr.posterior_predictive(x)
         return m, v
 
+    # Compute derived quantities after fitting the regression coefficients.
     def post_estimate(self, y, x, **kwargs):
         if self.post_w_norm:
             m, v = self.core_regr.posterior_predictive(x)
@@ -754,6 +763,7 @@ class BayesLinRegr(BaseModel):
 
 
 class BayesianLinearRegression:
+    # Configure BayesianLinearRegression with intercept, prior, n_iter and related settings.
     def __init__(self, intercept=True, prior='ridge', n_iter=1000,
                  tol=1e-6, rho=0.5, standardize=True,
                  precision_bounds=(1e-12, 1e12)):
@@ -773,6 +783,7 @@ class BayesianLinearRegression:
         self.precision_bounds = (lo, hi)
         self.w = self.S = self.a = self.b = None
 
+    # Validate and normalize the input as a matrix.
     @staticmethod
     def _matrix(x):
         x = np.asarray(x, dtype=float)
@@ -780,6 +791,7 @@ class BayesianLinearRegression:
             raise ValueError('x must be a finite two-dimensional array')
         return x
 
+    # Validate the input and convert it to a one-dimensional array.
     @staticmethod
     def _vector(y, n, name):
         y = np.asarray(y, dtype=float)
@@ -789,6 +801,7 @@ class BayesianLinearRegression:
             raise ValueError(f'{name} must be a finite vector of length {n}')
         return y
 
+    # Prepare and validate observation variances for the regression.
     @classmethod
     def _variances(cls, v, n):
         v = np.ones(n) if v is None else cls._vector(v, n, 'v')
@@ -796,6 +809,7 @@ class BayesianLinearRegression:
             raise ValueError('v must contain strictly positive relative variances')
         return v
 
+    # Compute posterior coefficient moments under feature-specific prior precisions.
     @staticmethod
     def _ard_posterior(G, h, a, b):
         # Diagonal equilibration improves conditioning without adding a prior.
@@ -814,6 +828,7 @@ class BayesianLinearRegression:
         # S = F.T @ F, but only its diagonal and its action on h are needed.
         return b * (F.T @ (F @ h)), np.sum(F * F, axis=0), F
 
+    # Fit BayesianLinearRegression using y, x, v.
     def estimate(self, y, x, v=None, **kwargs):
         X = self._matrix(x)
         n, p = X.shape
@@ -942,9 +957,11 @@ class BayesianLinearRegression:
         self.effective_dof_ = gamma_total + int(self.intercept)
         return self
 
+    # Fit BayesianLinearRegression to the supplied observations.
     def fit(self, x, y, v=None):
         return self.estimate(y, x, v)
 
+    # Prepare prediction features using the fitted regression specification.
     def _prediction_x(self, x):
         if self.w is None:
             raise RuntimeError('Fit the model before predicting')
@@ -953,10 +970,12 @@ class BayesianLinearRegression:
             raise ValueError('x has a different number of features than training data')
         return x
 
+    # Compute fitted predictions for the supplied inputs.
     def predict(self, x, **kwargs):
         x = self._prediction_x(x)
         return (x - self.x_mean_) @ self.coef_ + self.y_mean_
 
+    # Compute predictive moments for BayesianLinearRegression from x, v.
     def posterior_predictive(self, x, v=None, **kwargs):
         x = self._prediction_x(x)
         v = self._variances(v, x.shape[0])
@@ -966,6 +985,7 @@ class BayesianLinearRegression:
         var = v / self.b + self._intercept_var + np.maximum(parameter_var, 0.0)
         return mean, var
 
+    # Display the configuration or fitted parameters of BayesianLinearRegression.
     def view(self, **kwargs):
         print(f'BayesianLinearRegression(prior={self.prior!r})')
         print('w:', self.w, '\nbeta:', self.b, '\nalpha:', self.a)

@@ -4,6 +4,7 @@ import numpy as np
 from .base import BaseModel
 
 
+# Validate the input and convert it to a one-dimensional array.
 def _vector(value, name, numeric=False):
     value = np.asarray(value, dtype=float if numeric else None)
     if value.ndim == 2 and value.shape[1] == 1:
@@ -25,6 +26,7 @@ class StateModel(BaseModel):
     Unseen, suppressed, and undersampled states return (0, 1).
     """
 
+    # Configure StateModel with min_points, zero_states, use_var and related settings.
     def __init__(self, min_points=10, zero_states=None, use_var=False,
                  var_floor=1e-6):
         if isinstance(min_points, bool) or not isinstance(min_points, (int, np.integer)) or min_points < 1:
@@ -40,11 +42,13 @@ class StateModel(BaseModel):
         self.default_mean, self.default_var = 0, 1
         self.w_norm = self.p = 1
 
+    # Display the configuration or fitted parameters of StateModel.
     def view(self, plot=False, **kwargs):
         print('** State Model **')
         for state, distribution in self.states_distribution.items():
             print(f'State z = {state}: {distribution}')
 
+    # Fit StateModel using y, z, v.
     def estimate(self, y, z, v=None, **kwargs):
         y, z = _vector(y, 'y', True), _vector(z, 'z')
         if len(y) != len(z):
@@ -67,6 +71,7 @@ class StateModel(BaseModel):
         self.states_distribution = distributions
         return self
 
+    # Compute predictive moments for StateModel from z.
     def posterior_predictive(self, z, **kwargs):
         z = _vector(z, 'z')
         m = np.full(len(z), self.default_mean, dtype=float)
@@ -85,6 +90,7 @@ class EnsembleStateModel(BaseModel):
     model means, using the law of total variance.
     """
 
+    # Configure EnsembleStateModel with model_weights, min_points, use_var and related settings.
     def __init__(self, model_weights=None, min_points=10, use_var=False, base_models=None):
         if base_models is not None and (
             not isinstance(base_models, list) or
@@ -97,6 +103,7 @@ class EnsembleStateModel(BaseModel):
         self.min_points = min_points
         self.model_weights = None if model_weights is None else np.array(model_weights, dtype=float, copy=True)
 
+    # Prepare the state columns used by the component estimators.
     @staticmethod
     def _states(z):
         z = np.asarray(z)
@@ -104,6 +111,7 @@ class EnsembleStateModel(BaseModel):
             raise ValueError('z must be a matrix with at least one state column')
         return z
 
+    # Display the configuration or fitted parameters of EnsembleStateModel.
     def view(self, plot=False, **kwargs):
         if self.base_models is None:
             raise RuntimeError('Fit the ensemble before viewing it')
@@ -111,6 +119,7 @@ class EnsembleStateModel(BaseModel):
             print('Model for state:', i)
             model.view(plot=plot, **kwargs)
 
+    # Fit EnsembleStateModel using y, z, v.
     def estimate(self, y, z, v=None, **kwargs):
         z = self._states(z)
         p = z.shape[1]
@@ -130,6 +139,7 @@ class EnsembleStateModel(BaseModel):
         self.base_models, self.model_weights_ = models, weights
         return self
 
+    # Compute predictive moments for EnsembleStateModel from z.
     def posterior_predictive(self, z, **kwargs):
         if self.base_models is None:
             raise RuntimeError('Fit the ensemble before predicting')
@@ -148,19 +158,23 @@ class EnsembleStateModel(BaseModel):
 class ThresholdStateModel(BaseModel):
     """Convert one feature into states x > th and x <= th."""
 
+    # Configure ThresholdStateModel with min_points, th.
     def __init__(self, min_points=10, th=0):
         if not np.isfinite(th):
             raise ValueError('th must be finite')
         self.th = th
         self.state_model = StateModel(min_points=min_points)
 
+    # Display the configuration or fitted parameters of ThresholdStateModel.
     def view(self, plot=False, **kwargs):
         self.state_model.view(plot=plot, **kwargs)
 
+    # Fit ThresholdStateModel using y, x.
     def estimate(self, y, x, **kwargs):
         self.state_model.estimate(y, _vector(x, 'x', True) > self.th, **kwargs)
         return self
 
+    # Compute predictive moments for ThresholdStateModel from x.
     def posterior_predictive(self, x, **kwargs):
         return self.state_model.posterior_predictive(_vector(x, 'x', True) > self.th, **kwargs)
 

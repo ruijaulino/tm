@@ -27,6 +27,7 @@ class ValidationResult:
     tail_upper_bound: float = np.nan
 
 
+# Sample contiguous blocks. Undefined replicates are marked NaN.
 def block_bootstrap_sharpe(s, n_boot=1000, block_size=10, seed=None):
     """Sample contiguous blocks. Undefined replicates are marked NaN."""
     values = np.asarray(s, dtype=float)
@@ -50,10 +51,12 @@ def block_bootstrap_sharpe(s, n_boot=1000, block_size=10, seed=None):
     return result
 
 
+# Resample individual observations to estimate the distribution of the Sharpe ratio.
 def bootstrap_sharpe(s, n_boot=1000, seed=None):
     return block_bootstrap_sharpe(s, n_boot, 1, seed)
 
 
+# Report an unadjusted percentile interval and a multiplicity-adjusted decision.
 def validate_strategy(s, n_boot=DEFAULT_VALIDATION_DRAWS, sr_mult=np.sqrt(250), alpha=0.05, alpha_n=1000,
                       pct_fee=0, block_size=20, view=False, seed=None):
     """Report an unadjusted percentile interval and a multiplicity-adjusted decision."""
@@ -98,6 +101,7 @@ def validate_strategy(s, n_boot=DEFAULT_VALIDATION_DRAWS, sr_mult=np.sqrt(250), 
     return result
 
 
+# Compatibility wrapper returning only the decision.
 def valid_strategy(*args, **kwargs):
     """Compatibility wrapper returning only the decision."""
     if len(args) < 8:

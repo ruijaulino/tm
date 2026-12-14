@@ -11,11 +11,13 @@ class ConstantRegression(BaseModel):
 
     var_floor = 1e-12
 
+    # Configure ConstantRegression with var_floor.
     def __init__(self, var_floor=1e-12):
         if not np.isfinite(var_floor) or var_floor <= 0:
             raise ValueError("Invalid variance floor")
         self.var_floor = var_floor
 
+    # Fit ConstantRegression using y.
     def estimate(self, y, **kwargs):
         values = np.asarray(y, dtype=float)
         if values.ndim == 2 and values.shape[1] == 1:
@@ -25,11 +27,13 @@ class ConstantRegression(BaseModel):
         self.m, self.v = (values.mean(), max(values.var(), self.var_floor)) if len(values) > 10 else (0., 1e10)
         return self
 
+    # Compute predictive moments for ConstantRegression from y.
     def posterior_predictive(self, y, **kwargs):
         if not hasattr(self, "m"):
             raise RuntimeError("Fit before predicting")
         return np.full((len(y), 1), self.m), np.full((len(y), 1, 1), self.v)
 
+    # Display the configuration or fitted parameters of ConstantRegression.
     def view(self, **kwargs):
         print(f"Mean: {self.m}, variance: {self.v}")
 
@@ -39,6 +43,7 @@ class LinearRegression(BaseModel):
 
     var_floor = 1e-12
 
+    # Configure LinearRegression with intercept, min_points, var_floor.
     def __init__(self, intercept=True, min_points=1, var_floor=1e-12):
         if min_points < 1 or not np.isfinite(var_floor) or var_floor <= 0:
             raise ValueError("Invalid minimum observations or variance floor")
@@ -46,12 +51,14 @@ class LinearRegression(BaseModel):
         self.intercept = intercept
         self.min_points = min_points
 
+    # Build the regression design matrix with the configured intercept.
     def _design(self, x):
         x = np.asarray(x, dtype=float)
         if x.ndim != 2 or not np.isfinite(x).all():
             raise ValueError("Expected a finite feature matrix")
         return np.column_stack((np.ones(len(x)), x)) if self.intercept else x
 
+    # Fit LinearRegression using y, x.
     def estimate(self, y, x, **kwargs):
         design = self._design(x)
         target = np.asarray(y, dtype=float)
@@ -66,12 +73,14 @@ class LinearRegression(BaseModel):
             self.v = max(float(np.var(target - design @ self.w)), self.var_floor)
         return self
 
+    # Compute predictive moments for LinearRegression from x.
     def posterior_predictive(self, x, **kwargs):
         if not hasattr(self, "w"):
             raise RuntimeError("Fit before predicting")
         mean = self._design(x) @ self.w
         return mean, np.full(len(mean), self.v)
 
+    # Display the configuration or fitted parameters of LinearRegression.
     def view(self, **kwargs):
         print(f"Weights: {self.w}, variance: {self.v}")
 
@@ -87,6 +96,7 @@ class BayesianLinearRegression(BaseModel):
     prediction methods and recomputed on every fit. Input arrays are not
     modified. Avoid clipping binary indicators or other categorical features.
     """
+    # Configure BayesianLinearRegression with intercept, prior, n_iter and related settings.
     def __init__(self, intercept=True, prior='ridge', n_iter=1000,
                  tol=1e-6, rho=0.5, standardize=True,
                  precision_bounds=(1e-12, 1e12), clip_quantiles=None):
@@ -108,6 +118,7 @@ class BayesianLinearRegression(BaseModel):
         self.clip_lower_ = self.clip_upper_ = None
         self.w = self.S = self.a = self.b = None
 
+    # Check that the clipping quantiles define an ordered probability interval.
     @staticmethod
     def _validate_clip_quantiles(quantiles):
         if quantiles is None:
@@ -121,6 +132,7 @@ class BayesianLinearRegression(BaseModel):
             raise ValueError('clip_quantiles must be None or a pair with 0 <= lower < upper <= 1')
         return tuple(float(q) for q in quantiles)
 
+    # Validate and normalize the input as a matrix.
     @staticmethod
     def _matrix(x):
         x = np.asarray(x, dtype=float)
@@ -128,6 +140,7 @@ class BayesianLinearRegression(BaseModel):
             raise ValueError('x must be a finite two-dimensional array')
         return x
 
+    # Validate the input and convert it to a one-dimensional array.
     @staticmethod
     def _vector(y, n, name):
         y = np.asarray(y, dtype=float)
@@ -137,6 +150,7 @@ class BayesianLinearRegression(BaseModel):
             raise ValueError(f'{name} must be a finite vector of length {n}')
         return y
 
+    # Prepare and validate observation variances for the regression.
     @classmethod
     def _variances(cls, v, n):
         v = np.ones(n) if v is None else cls._vector(v, n, 'v')
@@ -144,6 +158,7 @@ class BayesianLinearRegression(BaseModel):
             raise ValueError('v must contain strictly positive relative variances')
         return v
 
+    # Compute posterior coefficient moments under feature-specific prior precisions.
     @staticmethod
     def _ard_posterior(G, h, a, b):
         # Diagonal equilibration improves conditioning without adding a prior.
@@ -162,6 +177,7 @@ class BayesianLinearRegression(BaseModel):
         # S = F.T @ F, but only its diagonal and its action on h are needed.
         return b * (F.T @ (F @ h)), np.sum(F * F, axis=0), F
 
+    # Fit BayesianLinearRegression using y, x, v.
     def estimate(self, y, x, v=None, **kwargs):
         X = self._matrix(x)
         n, p = X.shape
@@ -296,9 +312,11 @@ class BayesianLinearRegression(BaseModel):
         self.effective_dof_ = gamma_total + int(self.intercept)
         return self
 
+    # Fit BayesianLinearRegression to the supplied observations.
     def fit(self, x, y, v=None):
         return self.estimate(y, x, v)
 
+    # Prepare prediction features using the fitted regression specification.
     def _prediction_x(self, x):
         if self.w is None:
             raise RuntimeError('Fit the model before predicting')
@@ -309,10 +327,12 @@ class BayesianLinearRegression(BaseModel):
             x = np.clip(x, self.clip_lower_, self.clip_upper_)
         return x
 
+    # Compute fitted predictions for the supplied inputs.
     def predict(self, x, **kwargs):
         x = self._prediction_x(x)
         return (x - self.x_mean_) @ self.coef_ + self.y_mean_
 
+    # Compute predictive moments for BayesianLinearRegression from x, v.
     def posterior_predictive(self, x, v=None, **kwargs):
         x = self._prediction_x(x)
         v = self._variances(v, x.shape[0])
@@ -322,6 +342,7 @@ class BayesianLinearRegression(BaseModel):
         var = v / self.b + self._intercept_var + np.maximum(parameter_var, 0.0)
         return mean, var
 
+    # Display the configuration or fitted parameters of BayesianLinearRegression.
     def view(self, **kwargs):
         print(f'BayesianLinearRegression(prior={self.prior!r})')
         print('w:', self.w, '\nbeta:', self.b, '\nalpha:', self.a)

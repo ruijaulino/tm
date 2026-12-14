@@ -10,6 +10,7 @@ from ..containers import Dataset
 from ..workflows import cvbt_path
 
 
+# Summarize evaluated inner-fold returns for strategy allocation.
 def compute_oos_statistics(sw_signed, dataset, modelset, k_folds=2, seq_path=False,
                            burn_fraction=0.1, min_burn_points=3, min_points_oos=51, **kwargs):
     if not sw_signed:
@@ -32,6 +33,7 @@ def compute_oos_statistics(sw_signed, dataset, modelset, k_folds=2, seq_path=Fal
 
 
 class ModelSet(dict):
+    # Configure ModelSet with model, models_map, sw_clip_quantile and related settings.
     def __init__(self, model=None, models_map=None, sw_clip_quantile=0.8, sw_method="k",
                  sw_signed=True, inner_cv_params=None, min_points_oos=51):
         super().__init__()
@@ -49,14 +51,17 @@ class ModelSet(dict):
         self.estimation_dataset = self.sw = self.oos_stats = None
         self._aux_inner_cv = True
 
+    # Restore saved attributes and supply defaults for older serialized objects.
     def __setstate__(self, state):
         self.__dict__.update(state)
         self.__dict__.setdefault("min_points_oos", 51)
         self.__dict__.setdefault("oos_stats", None)
 
+    # Create an independent copy including nested state.
     def copy(self):
         return copy.deepcopy(self)
 
+    # Display the configuration or fitted parameters of ModelSet.
     def view(self, plot=False, **kwargs):
         if self.sw is None:
             raise RuntimeError("Fit the model set first")
@@ -68,6 +73,7 @@ class ModelSet(dict):
             print(key, weight)
             self[key].view(plot=plot, **kwargs)
 
+    # Register the supplied item in the collection.
     def add(self, key, model=None):
         if self.model is not None or self.models_map is not None or key in self or model is None:
             raise ValueError("Each independent strategy requires a unique key and a model")
@@ -75,6 +81,7 @@ class ModelSet(dict):
             raise ValueError("This model is already registered. Use model.copy() for another strategy.")
         self[key] = model
 
+    # Fit member transformations separately and train a shared estimator on the pooled rows.
     def _fit_pool(self, master, keys, dataset):
         schema = dataset[keys[0]].columns
         training = {}
@@ -104,6 +111,7 @@ class ModelSet(dict):
             member.estimate_allocation(data)
             member._is_estimated = True
 
+    # Estimate strategy statistics, fit independent or pooled models and determine portfolio weights.
     def estimate(self, dataset, store_details=True):
         if not isinstance(dataset, Dataset) or not dataset:
             raise ValueError("Expected a nonempty Dataset")
@@ -144,16 +152,19 @@ class ModelSet(dict):
             self.estimation_dataset = dataset.copy()
         return self
 
+    # Write positions and realized strategy returns into the supplied observations.
     def evaluate(self, dataset):
         for key, data in dataset.items():
             self[key].evaluate(data)
             data.sw[:] = self.sw.get(key, 0.)
         return dataset
 
+    # Compute the latest position using the supplied observation history.
     def live(self, dataset):
         return {key: {"w": self[key].live(data), "w_cols": data.w_cols,
                       "sw": self.sw.get(key, 0.)} for key, data in dataset.items()}
 
+    # Serialize the fitted model and its configuration to disk.
     def save(self, filepath):
         with open(filepath, "wb") as stream:
             pickle.dump(self, stream, pickle.HIGHEST_PROTOCOL)

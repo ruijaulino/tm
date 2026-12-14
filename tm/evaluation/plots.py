@@ -4,6 +4,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 
+# Plot cumulative strategy performance over the observation dates.
 def equity_curve(s, ts, color='g', pct_fee=0, title: str='Equity curve'):
     """Plot cumulative additive returns for each path.
 
@@ -13,6 +14,7 @@ def equity_curve(s, ts, color='g', pct_fee=0, title: str='Equity curve'):
     plt.grid(True)
     plt.show()
 
+# Plot the distribution of observed strategy returns.
 def returns_distribution(s, pct_fee=0, bins=50):
     """Plot the pooled return distribution across all paths.
 
@@ -23,6 +25,7 @@ def returns_distribution(s, pct_fee=0, bins=50):
     plt.grid(True)
     plt.show()
 
+# Plot asset positions over time across evaluation paths.
 def visualize_weights(w, ts, cols=None, view_individual_weights=True):
     """Plot signed and absolute weight totals, then individual assets.
 
@@ -46,6 +49,7 @@ def visualize_weights(w, ts, cols=None, view_individual_weights=True):
             plt.grid(True)
             plt.show()
 
+# Plot the distribution of bootstrap Sharpe estimates.
 def plot_bootstrap(samples):
     plt.hist(samples, bins=40, density=True)
     plt.axvline(0)
@@ -53,6 +57,7 @@ def plot_bootstrap(samples):
     plt.show()
 
 
+# Plot portfolio exposures and strategy allocations.
 def plot_portfolio(report, individual):
     for name in ("gross", "net", "count"):
         report[name].plot(title=name, legend=False)

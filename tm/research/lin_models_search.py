@@ -2,6 +2,7 @@
 import numpy as np
 
 
+# Fit regression coefficients and calculate leave-one-out predictions for usable rows.
 def _fit(x, y, min_valid_points, use_qr=True):
     y = np.asarray(y, dtype=float)
     if y.ndim != 1:
@@ -34,6 +35,7 @@ def _fit(x, y, min_valid_points, use_qr=True):
     return coef, pred, valid
 
 
+# Place leave-one-out regression predictions back on the original observation grid.
 def base_linreg_w(x, y, min_valid_points=10):
     _, pred, valid = _fit(x, y, min_valid_points)
     if pred is None:
@@ -43,6 +45,7 @@ def base_linreg_w(x, y, min_valid_points=10):
     return w
 
 
+# Combine positions from feature-specific regression fits.
 def linreg_ensemble(x, y, fee=0., min_valid_points=10):
     x = np.asarray(x, dtype=float)
     if x.ndim == 1:
@@ -59,6 +62,7 @@ def linreg_ensemble(x, y, fee=0., min_valid_points=10):
     return np.where(available, y, 0.) * weights - fee * abs(weights), int(available.sum())
 
 
+# Return coefficients, optional fee-adjusted returns and the valid observation count.
 def linreg(x, y, calc_s=False, fee=0., use_qr=True, min_valid_points=10):
     coef, pred, valid = _fit(x, y, min_valid_points, use_qr)
     if coef is None:
@@ -67,6 +71,7 @@ def linreg(x, y, calc_s=False, fee=0., use_qr=True, min_valid_points=10):
     return coef, s, int(valid.sum())
 
 
+# Calculate the fee-adjusted leave-one-out Sharpe ratio and sample size.
 def linreg_oos_sharpe(x, y, fee, sharpe_mult=np.sqrt(260)):
     _, s, n = linreg(x, y, calc_s=True, fee=fee)
     if s is None or s.std() == 0:

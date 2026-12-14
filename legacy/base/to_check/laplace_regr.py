@@ -113,6 +113,7 @@ from scipy.stats import invgauss, invgamma, norm, gamma
 
 
 
+# Fit weighted least squares using centered inputs to recover the intercept.
 def wls_centered_intercept(X, y, w, eps=1e-12):
     """
     Weighted least squares with an explicit intercept implemented via centering.
@@ -141,6 +142,7 @@ def wls_centered_intercept(X, y, w, eps=1e-12):
 
 
 class LaplaceRegr:
+    # Configure LaplaceRegr with n_iter, tol, eps and related settings.
     def __init__(self, n_iter=200, tol=1e-6, eps=1e-6, verbose=False):
         self.n_iter = n_iter
         self.tol = tol
@@ -150,6 +152,7 @@ class LaplaceRegr:
         self.w = None
         self.s = None
 
+    # Fit LaplaceRegr using y, x.
     def estimate(self, y, x, **kwargs):
         """
         y: (n,) or (n,1)
@@ -198,6 +201,7 @@ class LaplaceRegr:
 
         return self
 
+    # Compute predictive moments for LaplaceRegr from x.
     def posterior_predictive(self, x, **kwargs):
         """
         Returns (mean, variance) under Laplace noise model.
@@ -208,6 +212,7 @@ class LaplaceRegr:
         v = 2.0 * (self.s ** 2)
         return m, np.full(m.shape, v)
 
+    # Display the configuration or fitted parameters of LaplaceRegr.
     def view(self, plot = False, **kwargs):
         print('** Laplace Regression **')
         print('Bias   :', self.b)

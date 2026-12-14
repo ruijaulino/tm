@@ -8,16 +8,19 @@ class AsSingle(BaseModel):
     '''
     Build a individual base_model for each feature
     '''
+    # Configure AsSingle with base_model, model_weights.
     def __init__(self, base_model:BaseModel, model_weights = None):
         self.base_model = base_model
         self.base_models = []
         self.model_weights = model_weights
 
+    # Display the configuration or fitted parameters of AsSingle.
     def view(self, plot = False, **kwargs):
         for i, m in enumerate(self.base_models):
             print('Model for feature: ', i)
             m.view(plot = plot)        
 
+    # Fit AsSingle using y, x, t.
     def estimate(self, y, x = None, t = None, z = None, msidx = None, **kwargs):   
         '''
         estimate without penalizing with varying variance...
@@ -35,6 +38,7 @@ class AsSingle(BaseModel):
         self.model_weights = np.array(self.model_weights)
         self.model_weights /= np.sum(np.abs(self.model_weights))
 
+    # Compute predictive moments for AsSingle from y, x, t.
     def posterior_predictive(self, y, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
         m, cov = np.zeros_like(y, dtype = np.float64), np.zeros_like(y, dtype = np.float64)  
         for i in range(x.shape[1]):
@@ -63,6 +67,7 @@ class AsUnivariate(BaseModel):
     Diagonal covariance
     can select the highest prediction only..
     '''
+    # Configure AsUnivariate with base_model, bet_on_max, side.
     def __init__(self, 
                  base_model:BaseModel,
                  bet_on_max:bool = False,
@@ -74,11 +79,13 @@ class AsUnivariate(BaseModel):
         self.base_model = base_model
         self.base_models = []
         
+    # Display the configuration or fitted parameters of AsUnivariate.
     def view(self, plot = False, **kwargs):
         for i, m in enumerate(self.base_models):
             print('Model for variable: ', i)
             m.view(plot = plot)
 
+    # Fit AsUnivariate using y, x, t.
     def estimate(self, y, x = None, t = None, z = None, msidx = None, **kwargs):   
         '''
         estimate without penalizing with varying variance...
@@ -91,6 +98,7 @@ class AsUnivariate(BaseModel):
             tmp.estimate(y = y[:,[i]], x = x, t = t, z = z, msidx = msidx)
             self.base_models.append(tmp)
 
+    # Compute predictive moments for AsUnivariate from y, x, t.
     def posterior_predictive(self, y, x = None, t = None, z = None, msidx = None, is_live = False, **kwargs):
         '''
         x: numpy (m, p) array

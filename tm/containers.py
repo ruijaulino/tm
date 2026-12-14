@@ -8,6 +8,7 @@ import pandas as pd
 from .constants import MSIDX, S, SEPARATOR_VARIABLES, SW, T, W, X, Y, Z
 
 
+# Locate contiguous runs of observations belonging to each sequence.
 def msidx_to_table(msidx: np.ndarray):
     """Return [start, stop) row bounds for each contiguous sequence."""
     changes = np.flatnonzero(msidx[1:] != msidx[:-1]) + 1
@@ -15,12 +16,14 @@ def msidx_to_table(msidx: np.ndarray):
     return np.column_stack((bounds[:-1], bounds[1:]))
 
 
+# Divide the observation calendar into fold boundaries.
 def split_ts(ts, k_folds=4):
     if not isinstance(k_folds, (int, np.integer)) or not 2 <= k_folds <= len(ts):
         raise ValueError("Need at least two nonempty folds")
     return [(f[0], f[-1]) for f in np.array_split(ts, k_folds)]
 
 
+# Convert observation times to whole Unix seconds.
 def datetime_to_int(index):
     if index.hasnans:
         raise ValueError("Missing timestamp")
@@ -30,15 +33,18 @@ def datetime_to_int(index):
     return seconds
 
 
+# Convert stored Unix seconds back to a datetime index.
 def int_to_datetime(ts):
     return pd.to_datetime(ts, unit="s")
 
+# Extract the column prefix used to classify inputs.
 def _prefix(name):
     if not isinstance(name, str):
         raise ValueError("Column names must be strings")
     return "".join(filter(str.isalpha, name.split(SEPARATOR_VARIABLES)[0]))
 
 
+# Validate and normalize the input as a matrix.
 def _matrix(value, names, prefix, n):
     if value is None:
         return None, None
@@ -55,6 +61,7 @@ def _matrix(value, names, prefix, n):
 
 
 class Data:
+    # Configure Data with ts, y, s and related settings.
     def __init__(self,
                  ts, y, s=None, x=None, z=None, t=None,
                  msidx=None, sw=None, w=None,
@@ -94,6 +101,7 @@ class Data:
         self.folds_ts = None
         self._process_msidx()
 
+    # List the input column names in their storage order.
     @property
     def columns(self):
         # get columns in data
@@ -110,9 +118,11 @@ class Data:
             c.extend([MSIDX])
         return c
 
+    # Divide the observation calendar into fold boundaries.
     def split_ts(self, k_folds, **kwargs):
         self.folds_ts = split_ts(self.ts, k_folds = k_folds)
 
+    # Select the training and test observations for one fold.
     def split(
             self,
             test_fold_idx: int,
@@ -149,11 +159,13 @@ class Data:
 
         return train_data, test_data
 
+    # Restore saved attributes and supply defaults for older serialized objects.
     def __setstate__(self, state):
         self.__dict__.update(state)
         if "evaluated" not in state:
             self.evaluated = np.zeros(self.n, dtype=bool)
 
+    # Number contiguous sequences and cache their starting rows for history lookups.
     def _process_msidx(self):
         if self.empty:
             self.msidx_start = np.array([0])
@@ -164,23 +176,28 @@ class Data:
             self.msidx_start = np.where(mask)[0]
         self.msidx_start_lookup = self.msidx_start[np.searchsorted(self.msidx_start, np.arange(self.n+1), side='right') - 1]
 
+    # Report whether the series contains any observations.
     @property
     def empty(self):
         return self.n == 0
 
+    # Identify evaluated rows with finite returns and positions.
     @property
     def valid(self):
         return self.evaluated & np.isfinite(self.s) & np.isfinite(self.w).all(axis=1)
 
+    # Clear evaluation flags and restore the initial positions, returns and allocations.
     def reset_results(self):
         self.evaluated.fill(False)
         self.s.fill(0.)
         self.w.fill(0.)
         self.sw.fill(1.)
 
+    # Rebuild the observation dates from stored timestamps.
     def index(self):
         return int_to_datetime(self.ts)
 
+    # Assemble inputs and evaluation results in a date-indexed frame.
     def to_df(self):
         fields = {}
         for prefix in (Y, X, Z, T, W):
@@ -191,9 +208,11 @@ class Data:
                        "evaluated": self.evaluated, "valid": self.valid})
         return pd.DataFrame(fields, index=self.index())
 
+    # Build the printable representation of the data.
     def __repr__(self):
         return self.to_df().__repr__()
 
+    # Select and reorder the named input columns.
     def _get_columns(self, columns):
         missing = set(columns) - set(self.columns)
         if missing:
@@ -215,6 +234,7 @@ class Data:
             raise ValueError("Target names and order must match training")
         return Data(ts=self.ts, msidx=self.msidx, **selected)
 
+    # Build a data series from a dated frame using column prefixes to identify inputs.
     @classmethod
     def from_df(cls, df: pd.DataFrame):
 
@@ -232,6 +252,7 @@ class Data:
         msidx = df[MSIDX].to_numpy(copy=True) if MSIDX in df else None
         return cls(ts=ts, msidx=msidx, **fields)
 
+    # Slice the aligned observations and their evaluation results together.
     def __getitem__(self, idx):
         if isinstance(idx, (int, np.integer)):
             idx = [idx]
@@ -247,21 +268,25 @@ class Data:
             y_cols=self.y_cols, x_cols=self.x_cols,
             t_cols=self.t_cols, w_cols=self.w_cols, z_cols = self.z_cols)
 
+    # Create an independent copy including nested state.
     def copy(self):
         return copy.deepcopy(self)
 
+    # Select observations strictly later than the cutoff.
     def after(self, ts: int):
         if self.n == 0:
             return self
         idx = np.searchsorted(self.ts, ts, side='right')
         return self[idx:] if idx < self.n else self[:0]
 
+    # Select observations strictly earlier than the cutoff.
     def before(self, ts: int):
         if self.n == 0:
             return self
         idx = np.searchsorted(self.ts, ts, side='left')
         return self[:idx] if idx > 0 else self[:0]
 
+    # Select observations within the inclusive timestamp bounds.
     def between(self, ts_lower: int, ts_upper: int):
         if self.n == 0:
             return self
@@ -271,6 +296,7 @@ class Data:
         first, last = np.where(mask)[0][[0, -1]]
         return self[first:last+1]
 
+    # Trim a random number of observations from each end of the training segment.
     def random_segment(self, burn_fraction: float, min_burn_points: int, rng=None):
         if (not isinstance(min_burn_points, (int, np.integer)) or min_burn_points < 0
                 or not 0 <= burn_fraction <= 1):
@@ -285,6 +311,7 @@ class Data:
         start, end = draw(min_burn_points, upper, size=2)
         return self[start:self.n - end]
 
+    # Append aligned observations in place and preserve a sequence boundary at the join.
     def stack(self, data: 'Data', allow_both_empty: bool = False):
         if self.n == 0 and data.n == 0:
             if allow_both_empty:
@@ -319,9 +346,11 @@ class Data:
         self._process_msidx()
         return self
 
+    # Expose the input arrays, column names and live flag as estimator arguments.
     def as_dict(self, is_live:bool = False):
         return {'y': self.y, 'x': self.x, 't': self.t, 'z': self.z, 'msidx': self.msidx, 'is_live': is_live, 'y_cols': self.y_cols, 'x_cols': self.x_cols, 't_cols': self.t_cols, 'z_cols':self.z_cols}
 
+    # Locate the history from the current sequence start through the requested row.
     def _history_slice(self, idx):
         if idx is None:
             if self.empty:
@@ -330,6 +359,7 @@ class Data:
         idx = range(self.n)[idx]
         return slice(self.msidx_start_lookup[idx], idx + 1)
 
+    # Extract the model inputs available through the selected observation.
     def input_at(self, idx: int = None):
         history = self._history_slice(idx)
         return {
@@ -340,6 +370,7 @@ class Data:
             'msidx': self.msidx[history]
         }
 
+    # Select the sequence history ending at the requested row.
     def at(self, idx: int = None):
         return self[self._history_slice(idx)]
 
@@ -347,10 +378,12 @@ class Data:
 # dict of Data with properties
 class Dataset(dict):
 
+    # Initialize the state used by Dataset.
     def __init__(self):
         self.folds_ts = None
         # methods to behave like dict
 
+    # Create an independent copy including nested state.
     def copy(self):
         """
         Return a deep copy of the Data instance.
@@ -358,6 +391,7 @@ class Dataset(dict):
         """
         return copy.deepcopy(self)
 
+    # Register the supplied item in the collection.
     def add(self, key:str, item: Union[pd.DataFrame,Data]):
         if isinstance(item, pd.DataFrame):
             item = Data.from_df(item)
@@ -366,6 +400,7 @@ class Dataset(dict):
                 raise TypeError("Item must be an instance of pd.DataFrame or Data")
         self[key] = item
 
+    # Divide the observation calendar into fold boundaries.
     def split_ts(self, k_folds = 3):
         if not self:
             raise ValueError("Cannot split an empty dataset")
@@ -373,6 +408,7 @@ class Dataset(dict):
         self.folds_ts = split_ts(ts, k_folds=k_folds)
         return self
 
+    # Select the training and test observations for one fold.
     def split(
             self,
             test_fold_idx: int,

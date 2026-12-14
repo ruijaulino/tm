@@ -16,6 +16,7 @@ from tm.research.lin_models_search import linreg_ensemble
 from tm.transforms import ScaleTransform
 
 
+# Generate a reproducible dated frame for the test fixtures.
 def frame(n=160, seed=7):
     rng = np.random.default_rng(seed)
     x, z, noise = rng.normal(size=(3, n))
@@ -23,10 +24,12 @@ def frame(n=160, seed=7):
                         index=pd.bdate_range("2020-01-01", periods=n))
 
 
+# Construct the model used by the test fixture.
 def model():
     return tm.Model(estimators.LinearRegression())
 
 
+# Build the test dataset from its component series.
 def dataset():
     ds = tm.Dataset()
     ds.add("a", frame())
@@ -35,6 +38,7 @@ def dataset():
 
 
 class ModelTests(unittest.TestCase):
+    # Check pool is independent and aligned.
     def test_pool_is_independent_and_aligned(self):
         for config in (dict(model=model()), dict(models_map=[
                 {"model": model(), "apply_to": ["a", "b"]}])):
@@ -52,12 +56,14 @@ class ModelTests(unittest.TestCase):
             group.evaluate(ds)
             self.assertTrue(ds["b"].valid.all())
 
+    # Check incompatible pool.
     def test_incompatible_pool(self):
         ds = dataset()
         ds.add("b", frame().drop(columns="x2"))
         with self.assertRaises(ValueError):
             tm.ModelSet(model=model(), sw_signed=False).estimate(ds)
 
+    # Check seeded nested validation.
     def test_seeded_nested_validation(self):
         group = tm.ModelSet(sw_method="sr", inner_cv_params={"burn_fraction": .3})
         group.add("a", model())
@@ -69,6 +75,7 @@ class ModelTests(unittest.TestCase):
                 np.testing.assert_array_equal(a[key].s, b[key].s)
         self.assertFalse(np.array_equal(first[0]["a"].s, first[1]["a"].s))
 
+    # Check skipped rows and minimum.
     def test_skipped_rows_and_minimum(self):
         ds = dataset()
         for d in ds.values():
@@ -82,6 +89,7 @@ class ModelTests(unittest.TestCase):
                                            seq_path=True, seed=13)
         self.assertEqual(stats["a"]["mean"], 0.)
 
+    # Check serialization.
     def test_serialization(self):
         group = tm.ModelSet(model=model(), sw_signed=False).estimate(dataset())
         with tempfile.TemporaryDirectory() as folder:
@@ -92,6 +100,7 @@ class ModelTests(unittest.TestCase):
         for key in a:
             np.testing.assert_equal(a[key].w, b[key].w)
 
+    # Check constant features.
     def test_constant_features(self):
         for demean in (True, False):
             x = np.ones((100, 1))
@@ -100,6 +109,7 @@ class ModelTests(unittest.TestCase):
             self.assertTrue(np.isfinite(transform.transform(x)).all())
             np.testing.assert_equal(transform.inverse_transform(transform.transform(x)), x)
 
+    # Check invalid inputs.
     def test_invalid_inputs(self):
         with self.assertRaises(ValueError):
             tm.Data.from_df(frame().assign(x1=np.inf))
@@ -109,6 +119,7 @@ class ModelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 estimators.RollingMean(**args)
 
+    # Check state shrinkage and effective size.
     def test_state_shrinkage_and_effective_size(self):
         state = estimators.StateModel(min_points=2, shrinkage=2, fallback_mean=-1,
                                    min_effective_points=1.5, use_var=True)
@@ -117,6 +128,7 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             state.posterior_predictive([None])
 
+    # Check sequence isolation.
     def test_sequence_isolation(self):
         y = np.random.default_rng(42).normal(size=(140, 1))
         ids = np.repeat([0, 1], 70)
@@ -129,6 +141,7 @@ class ModelTests(unittest.TestCase):
             for a, b in zip(full, isolated):
                 np.testing.assert_allclose(a[70:], b)
 
+    # Check short live history.
     def test_short_live_history(self):
         data = tm.Data.from_df(frame(40))
         m = tm.Model(estimators.RollingPrecisionWeightedMean()).estimate(data)
@@ -136,6 +149,7 @@ class ModelTests(unittest.TestCase):
         data.y[-1] = tm.Y_LIVE_VALUE
         np.testing.assert_allclose(m.live(data), data.w[-1])
 
+    # Check research inputs unchanged.
     def test_research_inputs_unchanged(self):
         y = np.arange(20.)
         y[1] = np.nan
@@ -147,6 +161,7 @@ class ModelTests(unittest.TestCase):
 
 
 class NumericalTests(unittest.TestCase):
+    # Check posterior against precision matrix.
     def test_posterior_against_precision_matrix(self):
         f = frame()
         x, y = f[["x1","x2"]].values, f.y1.values
@@ -166,6 +181,7 @@ class NumericalTests(unittest.TestCase):
             np.testing.assert_allclose(m, design @ weights, atol=1e-10)
             np.testing.assert_allclose(variance, v/reg.b + ((design @ cov)*design).sum(axis=1))
 
+    # Check rank deficient and wide.
     def test_rank_deficient_and_wide(self):
         x = np.ones((12, 20))
         y = np.arange(12.)
@@ -174,6 +190,7 @@ class NumericalTests(unittest.TestCase):
         model = estimators.BayesianLinearRegression().fit(x, y)
         self.assertTrue(np.isfinite(model.predict(x)).all())
 
+    # Check allocation refit.
     def test_allocation_refit(self):
         mu = np.linspace(-1., 1., 120)[:, None]
         cov = np.ones((len(mu), 1, 1))
@@ -184,6 +201,7 @@ class NumericalTests(unittest.TestCase):
         self.assertIsNone(a.quantiles)
         self.assertIsNone(a.w_mean)
 
+    # Check singular risk and scaling.
     def test_singular_risk_and_scaling(self):
         alloc = tm.Optimal()
         m, c = np.ones((1, 2)), np.ones((1, 2, 2))
@@ -196,6 +214,7 @@ class NumericalTests(unittest.TestCase):
         tm.Model(estimators.ConstantRegression()).estimate(flat).evaluate(flat)
         np.testing.assert_equal(flat.w, np.zeros_like(flat.w))
 
+    # Check portfolio scoring.
     def test_portfolio_scoring(self):
         stats = {"a": dict(mean=1., std=1., var=1., k=2.),
                  "b": dict(mean=1., std=2., var=4., k=1.)}
@@ -205,6 +224,7 @@ class NumericalTests(unittest.TestCase):
 
 
 class EvaluationTests(unittest.TestCase):
+    # Check allocation turnover and netting.
     def test_allocation_turnover_and_netting(self):
         ds = dataset()
         for key, sign in zip(ds, (1., -1.)):
@@ -224,6 +244,7 @@ class EvaluationTests(unittest.TestCase):
         np.testing.assert_allclose(netted["fees"], 0.)
         np.testing.assert_allclose(netted["gross"], 0.)
 
+    # Check window mask and seed.
     def test_window_mask_and_seed(self):
         paths = tm.cvbt(tm.Data.from_df(frame()), model(), seq_path=True, n_paths=2, seed=42)
         d = paths[0]["data"]
@@ -236,6 +257,7 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(list(paths.summary.n), [51, 51])
             self.assertEqual(paths.validation.n, 51)
 
+    # Check bootstrap edge cases.
     def test_bootstrap_edge_cases(self):
         y = np.random.default_rng(15).normal(size=100)
         np.testing.assert_equal(block_bootstrap_sharpe(y, seed=17),

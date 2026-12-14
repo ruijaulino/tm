@@ -6,20 +6,24 @@ from .abstract import Transform
 # Transform class
 class ScaleTransform(Transform):
 
+    # Configure ScaleTransform with demean.
     def __init__(self, demean = False):
         self.demean = demean
         self.scale = None
         self.mean = None
 
+    # Display the configuration or fitted parameters of ScaleTransform.
     def view(self):
         print('** Scale Transform **')
         print('scale: ', self.scale)
         if self.demean:
             print('mean: ', self.mean)
 
+    # Return the factor used to express costs in transformed target units.
     def cost_scale(self):
         return self.scale
 
+    # Fit ScaleTransform using arr.
     def estimate(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         if not np.isfinite(arr).all():
@@ -35,6 +39,7 @@ class ScaleTransform(Transform):
             self.mean = np.zeros(arr.shape[1])
             self.scale = np.ones(arr.shape[1])
 
+    # Apply the fitted transformation to the supplied inputs.
     def transform(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         if self.demean:
@@ -42,6 +47,7 @@ class ScaleTransform(Transform):
         else:
             return arr / self.scale
 
+    # Restore transformed observations to their original units.
     def inverse_transform(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         if self.demean:
@@ -49,6 +55,7 @@ class ScaleTransform(Transform):
         else:
             return arr * self.scale
 
+    # Convert predictive means and covariance matrices to the original target units.
     def scale_back_moments(self, mu, cov):
         """Subclasses must implement this method"""
         if self.scale is None:
@@ -63,16 +70,20 @@ class ScaleTransform(Transform):
 # Transform class
 class DemeanTransform(Transform):
 
+    # Initialize the state used by DemeanTransform.
     def __init__(self):
         self.mean = 0
 
+    # Display the configuration or fitted parameters of DemeanTransform.
     def view(self):
         print('** Demean Transform **')
         print('mean: ', self.mean)
 
+    # Return the factor used to express costs in transformed target units.
     def cost_scale(self):
         return 1
 
+    # Fit DemeanTransform using arr.
     def estimate(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         if not np.isfinite(arr).all():
@@ -80,14 +91,17 @@ class DemeanTransform(Transform):
         if arr.shape[0] != 0:
             self.mean = np.mean(arr, axis = 0)
 
+    # Apply the fitted transformation to the supplied inputs.
     def transform(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         return arr - self.mean
 
+    # Restore transformed observations to their original units.
     def inverse_transform(self, arr:np.ndarray, **kwargs):
         """Subclasses must implement this method"""
         return arr + self.mean
 
+    # Convert predictive means and covariance matrices to the original target units.
     def scale_back_moments(self, mu, cov):
         """Subclasses must implement this method"""
         mu = mu + self.mean

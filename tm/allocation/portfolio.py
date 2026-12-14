@@ -2,6 +2,7 @@
 import numpy as np
 
 
+# Calculate strategy allocations using the selected scoring and clipping rules.
 def compute_sw(dataset, oos_stats, sw_method, sw_signed, sw, sw_clip_quantile):
     """Preserve the relative score of eligible strategies up to a quantile cap."""
     scores = []
