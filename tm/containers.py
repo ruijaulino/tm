@@ -315,23 +315,26 @@ class Data:
     def as_dict(self, is_live:bool = False):
         return {'y': self.y, 'x': self.x, 't': self.t, 'z': self.z, 'msidx': self.msidx, 'is_live': is_live, 'y_cols': self.y_cols, 'x_cols': self.x_cols, 't_cols': self.t_cols, 'z_cols':self.z_cols}
 
-    def input_at(self, idx: int = None):
+    def _history_slice(self, idx):
         if idx is None:
+            if self.empty:
+                return slice(0, 0)
             idx = self.n - 1
-        start = self.msidx_start_lookup[idx]
+        idx = range(self.n)[idx]
+        return slice(self.msidx_start_lookup[idx], idx + 1)
+
+    def input_at(self, idx: int = None):
+        history = self._history_slice(idx)
         return {
-            'y': self.y[start:idx+1],
-            'x': self.x[start:idx+1] if self.x is not None else None,
-            't': self.t[start:idx+1] if self.t is not None else None,
-            'z': self.z[start:idx+1] if self.z is not None else None,
-            'msidx': self.msidx[start:idx+1]
+            'y': self.y[history],
+            'x': self.x[history] if self.x is not None else None,
+            't': self.t[history] if self.t is not None else None,
+            'z': self.z[history] if self.z is not None else None,
+            'msidx': self.msidx[history]
         }
 
     def at(self, idx: int = None):
-        if idx is None:
-            idx = self.n - 1
-        start = self.msidx_start_lookup[idx]
-        return self[start:idx+1]
+        return self[self._history_slice(idx)]
 
 
 # dict of Data with properties
@@ -346,10 +349,7 @@ class Dataset(dict):
         Return a deep copy of the Data instance.
         Use this method when you need an independent copy of the data.
         """
-        dataset = Dataset()
-        for k, data in self.items():
-            dataset.add(k, data.copy())
-        return dataset
+        return copy.deepcopy(self)
 
     def add(self, key:str, item: Union[pd.DataFrame,Data]):
         if isinstance(item, pd.DataFrame):

@@ -10,6 +10,24 @@ from tm.transforms import ScaleTransform, Transforms
 
 
 class ReviewTests(unittest.TestCase):
+    def test_history_indices_at_sequence_boundary(self):
+        data = tm.Data(np.arange(5), np.arange(5.)[:, None], msidx=[0, 0, 1, 1, 1])
+        for idx, expected in [(-1, [2, 3, 4]), (-4, [0, 1]), (None, [2, 3, 4])]:
+            np.testing.assert_array_equal(data.at(idx).y[:, 0], expected)
+            np.testing.assert_array_equal(data.input_at(idx)["y"][:, 0], expected)
+        for lookup in (data.at, data.input_at):
+            with self.assertRaises(IndexError):
+                lookup(data.n)
+
+    def test_dataset_copy_preserves_folds(self):
+        ds = tm.Dataset()
+        ds.add("a", tm.Data(np.arange(10), np.arange(10.)[:, None]))
+        ds.split_ts(2)
+        cloned = ds.copy()
+        _, test = cloned.split(0, min_burn_points=0, burn_fraction=0)
+        np.testing.assert_array_equal(test["a"].ts, np.arange(5))
+        self.assertIsNot(cloned.folds_ts, ds.folds_ts)
+
     def test_components_are_owned_by_each_strategy(self):
         estimator = tm.base.LinearRegression()
         allocation = tm.Optimal()
