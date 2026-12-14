@@ -7,10 +7,22 @@ import tm
 from tm.models import estimators
 from tm.models.estimators.rolling import predictive_rollcov
 from tm.evaluation.paths import portfolio_report
-from tm.transforms import ScaleTransform, Transforms
+from tm.transforms import DemeanTransform, ScaleTransform, Transforms
 
 
 class ReviewTests(unittest.TestCase):
+    def test_transform_assigned_after_construction_preserves_input(self):
+        data = tm.Data(np.arange(2), np.array([[1.], [3.]]))
+        transforms = Transforms()
+        transforms.y_transform = DemeanTransform()
+        transforms.estimate(data)
+
+        result = transforms.transform(data)
+
+        np.testing.assert_array_equal(data.y, [[1.], [3.]])
+        np.testing.assert_array_equal(result.y, [[-1.], [1.]])
+        self.assertIsNot(result, data)
+
     def test_history_indices_at_sequence_boundary(self):
         data = tm.Data(np.arange(5), np.arange(5.)[:, None], msidx=[0, 0, 1, 1, 1])
         for idx, expected in [(-1, [2, 3, 4]), (-4, [0, 1]), (None, [2, 3, 4])]:

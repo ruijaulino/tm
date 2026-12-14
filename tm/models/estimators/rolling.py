@@ -7,6 +7,7 @@ from functools import wraps
 from inspect import signature
 
 import numpy as np
+from ...containers import msidx_to_table
 from .base import BaseModel
 from .regression import LinearRegression
 from .state_model import StateModel, EnsembleStateModel
@@ -18,8 +19,7 @@ def _segments(msidx, n):
     ids = np.asarray(msidx)
     if ids.shape != (n,):
         raise ValueError("Expected one sequence identifier per row")
-    bounds = np.r_[0, np.flatnonzero(ids[1:] != ids[:-1]) + 1, n]
-    return [slice(a, b) for a, b in zip(bounds, bounds[1:])]
+    return [slice(start, stop) for start, stop in msidx_to_table(ids)]
 
 
 def _per_sequence(method):

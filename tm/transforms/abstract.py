@@ -43,8 +43,10 @@ class Transforms():
         self.y_transform = y_transform
         self.x_transform = x_transform
         self.t_transform = t_transform
-        self.has_transforms = False
-        if self.y_transform or self.x_transform or self.t_transform: self.has_transforms = True
+
+    @property
+    def has_transforms(self):
+        return any((self.y_transform, self.x_transform, self.t_transform))
 
     def view(self):
         if self.y_transform:
