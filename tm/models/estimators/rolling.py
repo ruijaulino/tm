@@ -286,6 +286,7 @@ class RollingInverseVolatility(_Rolling):
         scale[:burn] = 1
         mean[:burn] = 0
         return mean, scale
+        # return np.abs(scale), scale*scale
 
 
 class RollingCovariance(_Rolling):

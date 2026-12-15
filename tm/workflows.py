@@ -21,15 +21,12 @@ def load_model(filepath):
 
 
 # Remove training observations closest to the test fold to enforce the gap.
-def _trim_training(train, test, bounds, gap, fold, key=None):
+def _trim_training(train, bounds, gap):
     if gap:
         lo, hi = bounds
         before = np.flatnonzero(train.ts < lo)
         after = np.flatnonzero(train.ts > hi)
         train = train[np.r_[before[:-gap], after[gap:]]]
-    if train.empty and not test.empty:
-        label = "" if key is None else f" for {key}"
-        raise ValueError(f"No training rows{label} in fold {fold}")
     return train
 
 
@@ -76,10 +73,21 @@ def cvbt_path(
         )
         bounds = dataset.folds_ts[fold]
         if isinstance(train, Data):
-            train = _trim_training(train, test, bounds, gap, fold)
+            train = _trim_training(train, bounds, gap)
+            if train.empty:
+                # Positions and returns were reset above. Record a flat test fold.
+                test.sw[:] = 0.
+                test.evaluated[:] = True
+                continue
         else:
             for key in train:
-                train[key] = _trim_training(train[key], test[key], bounds, gap, fold, key)
+                train[key] = _trim_training(train[key], bounds, gap)
+                if train[key].empty:
+                    test[key].sw[:] = 0.
+                    test[key].evaluated[:] = True
+                    test[key] = test[key][:0]
+            if all(series.empty for series in train.values()):
+                continue
 
         fitted = copy.deepcopy(modelset)
         if hasattr(fitted, "inner_cv_params"):

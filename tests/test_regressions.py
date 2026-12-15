@@ -143,9 +143,29 @@ class RegressionTests(unittest.TestCase):
 
     # Check insufficient training.
     def test_insufficient_training(self):
-        with self.assertRaises(ValueError):
-            tm.cvbt_path(tm.Data.from_df(sample()), fitted(), k_folds=3,
-                         seq_path=True, min_burn_points=3)
+        path = tm.cvbt_path(tm.Data.from_df(sample()), fitted(), k_folds=3,
+                            seq_path=True, min_burn_points=3)
+        np.testing.assert_array_equal(path.valid, np.repeat([False, True, True], 4))
+        np.testing.assert_array_equal(path.w[4:8], 0.)
+        np.testing.assert_array_equal(path.s[4:8], 0.)
+        np.testing.assert_array_equal(path.w[8:], 1.)
+
+    # A late-starting series stays flat until it has training history of its own.
+    def test_partial_training_in_portfolio(self):
+        for pooled in (False, True):
+            ds = tm.Dataset()
+            ds.add("daily", sample())
+            ds.add("late", sample().iloc[4:])
+            models = tm.ModelSet(model=fitted() if pooled else None, sw_signed=False)
+            if not pooled:
+                for key in ds:
+                    models.add(key, fitted())
+            tm.cvbt_path(ds, models, k_folds=3, seq_path=True, gap=1,
+                         burn_fraction=0, min_burn_points=0)
+            np.testing.assert_array_equal(ds["daily"].w[4:], 1.)
+            np.testing.assert_array_equal(ds["late"].valid, True)
+            np.testing.assert_array_equal(ds["late"].sw[:4], 0.)
+            np.testing.assert_array_equal(ds["late"].w[:, 0], np.repeat([0., 1.], 4))
 
     # Check too many folds.
     def test_too_many_folds(self):

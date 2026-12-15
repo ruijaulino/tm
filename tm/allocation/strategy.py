@@ -49,13 +49,14 @@ def soft(m, v, c, b):
         return b
 
 
+
 class Optimal(Allocation):
     """Solve risk-adjusted positions, then apply fitted scaling and position limits."""
 
     # Configure Optimal with clip_quantile, k_std, diagonal and related settings.
     def __init__(self, clip_quantile=0.99, k_std=3, diagonal=False, use_M=False,
                  max_w=1., demean=False, w_precision=0.0001, var_floor=1e-12,
-                 regularization=0., min_k=1e-10):
+                 regularization=0., min_k=1e-10, raw_only = False):
         if not 0 <= clip_quantile <= 1 or not np.isfinite(regularization) or regularization < 0:
             raise ValueError("Invalid quantile or regularization")
         if not all(np.isfinite(v) and v > 0 for v in (k_std, max_w, w_precision, var_floor, min_k)):
@@ -64,6 +65,7 @@ class Optimal(Allocation):
         self.diagonal, self.use_M, self.demean = diagonal, use_M, demean
         self.max_w, self.w_precision = max_w, w_precision
         self.var_floor, self.regularization, self.min_k = var_floor, regularization, min_k
+        self.raw_only = raw_only
         self.external_multiplier = 1.
         self._reset()
 
@@ -154,6 +156,8 @@ class Optimal(Allocation):
     # Convert the predictive moments into positions using the allocation settings.
     def get_weight(self, mu, cov, live=False, in_estimate=False, risk_kind="covariance", active=None, **kwargs):
         w = self._raw(mu, cov, risk_kind)
+        if self.raw_only:
+            return w[-1] if live else w    
         if in_estimate:
             return w
         if self.quantiles is not None:
@@ -167,3 +171,5 @@ class Optimal(Allocation):
         w = np.clip(w * (self.external_multiplier / self.k), -self.max_w, self.max_w)
         w = np.trunc(w / self.w_precision) * self.w_precision
         return w[-1] if live else w
+
+

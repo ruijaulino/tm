@@ -67,11 +67,19 @@ class ModelSet(dict):
             raise RuntimeError("Fit the model set first")
         if plot:
             import matplotlib.pyplot as plt
-            plt.bar(list(self.sw), list(self.sw.values()))
+            _, ax = plt.subplots(figsize=(8, max(3, 1 + 0.3 * len(self.sw))),
+                                 constrained_layout=True)
+            rows = range(len(self.sw))
+            ax.barh(rows, list(self.sw.values()))
+            ax.set_yticks(rows)
+            ax.set_yticklabels([str(key) for key in self.sw])
+            ax.invert_yaxis()
+            ax.set_xlabel("Strategy weight")
             plt.show()
         for key, weight in self.sw.items():
             print(key, weight)
-            self[key].view(plot=plot, **kwargs)
+            if self[key]._is_estimated:
+                self[key].view(plot=plot, **kwargs)
 
     # Register the supplied item in the collection.
     def add(self, key, model=None):
@@ -92,6 +100,10 @@ class ModelSet(dict):
                 raise ValueError(f"Incompatible pooled columns for {key}")
             aligned = original._get_columns(schema)
             member = master.copy()
+            self[key] = member
+            if original.empty:
+                member._is_estimated = False
+                continue
             member.needed_columns = list(schema)
             member.estimate_transforms(aligned)
             training[key] = member.transform(aligned)
@@ -99,9 +111,8 @@ class ModelSet(dict):
                 pooled = training[key].copy()
             else:
                 pooled.stack(training[key], allow_both_empty=True)
-            self[key] = member
-        if pooled.empty:
-            raise ValueError("Empty pooled training data")
+        if pooled is None:
+            return
         master.needed_columns = list(schema)
         master.estimate_base_model(pooled)
         for key, data in training.items():
