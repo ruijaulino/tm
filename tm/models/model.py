@@ -12,12 +12,12 @@ from ..constants import Y_LIVE_VALUE, T_LIVE_VALUE
 
 
 # Smooth successive observations with an exponential moving average.
-def ema(x, alpha=0):
+def ema(x, decay=0):
     x = np.asarray(x, dtype=float)
     if x.ndim != 1:
         raise ValueError("x must be a 1D array")
-    if not 0 < alpha <= 1:
-        raise ValueError("alpha must be in (0, 1]")
+    if not 0 < decay <= 1:
+        raise ValueError("decay must be in (0, 1]")
 
     result = np.empty_like(x)
     if x.size == 0:
@@ -25,22 +25,22 @@ def ema(x, alpha=0):
 
     result[0] = x[0]
     for i in range(1, x.size):
-        result[i] = (1-alpha) * x[i] + alpha * result[i - 1]
+        result[i] = (1-decay) * x[i] + decay * result[i - 1]
     return result
 
 
 class Model:
 
     # Configure Model with base_model, transforms, allocation and related settings.
-    def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_alpha=0):
+    def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_decay=0):
         self.base_model = copy.deepcopy(base_model)
         self.transforms = Transforms() if transforms is None else copy.deepcopy(transforms)
         self.allocation = Optimal() if allocation is None else copy.deepcopy(allocation)
         if hasattr(self.base_model, 'use_M'):
             self.allocation.set_use_M(use_M = self.base_model.use_M)
-        if not 0 <= performance_alpha <= 1:
-            raise ValueError("Invalid performance_alpha")
-        self.performance_alpha = performance_alpha
+        if not 0 <= performance_decay <= 1:
+            raise ValueError("Invalid performance_decay")
+        self.performance_decay = performance_decay
         self.needed_columns = None
         self._is_estimated = False
 
@@ -178,10 +178,10 @@ class Model:
             w[mu == 0] = 0.
         if live and not np.isfinite(w[-1]).all():
             raise ValueError("Unavailable live position")
-        if self.performance_alpha:
+        if self.performance_decay:
             for segment in np.split(np.arange(data.n), data.msidx_start[1:]):
                 past = np.einsum("ij,ij->i", w[segment[:-1]], aligned.y[segment[:-1]])
-                gate = ema(past, alpha=self.performance_alpha) > 0
+                gate = ema(past, decay=self.performance_decay) > 0
                 w[segment[0]] = 0
                 w[segment[1:]] *= gate[:, None]
         return w
