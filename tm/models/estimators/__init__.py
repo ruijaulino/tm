@@ -4,6 +4,7 @@ from .regression import BayesianLinearRegression, ConstantRegression, LinearRegr
 from .state_model import EnsembleStateModel, StateModel, ThresholdStateModel, toStateModel
 from .rolling import (
     RollingCovariance,
+    RollingEqualSharpe,
     RollingInverseMultivariateVolatility,
     RollingInverseVolatility,
     RollingMean,

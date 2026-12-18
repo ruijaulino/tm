@@ -38,6 +38,14 @@ def dataset():
 
 
 class ModelTests(unittest.TestCase):
+    def test_normalize_adjusted_strategy_weights(self):
+        for factors, expected in [((1., 3.), (.25, .75)), ((0., 0.), (0., 0.))]:
+            with self.subTest(factors=factors):
+                group = tm.ModelSet(model=model(), sw_method="eq", sw_signed=False,
+                                    sw_multipliers=dict(zip(("a", "b"), factors)))
+                group.estimate(dataset())
+                np.testing.assert_allclose([group.sw["a"], group.sw["b"]], expected)
+
     # Check pool is independent and aligned.
     def test_pool_is_independent_and_aligned(self):
         for config in (dict(model=model()), dict(models_map=[

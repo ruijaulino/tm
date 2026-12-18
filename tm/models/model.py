@@ -30,9 +30,12 @@ def ema(x, decay=0):
 
 
 class Model:
+    sw_multiplier = 1.0  # Default for models saved before this setting existed.
 
     # Configure Model with base_model, transforms, allocation and related settings.
-    def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_decay=0):
+    def __init__(self, base_model:BaseModel = None, transforms:Transforms = None, allocation:Allocation = None, performance_decay=0,
+                 sw_multiplier=1.0):
+        self.set_sw_multiplier(sw_multiplier)
         self.base_model = copy.deepcopy(base_model)
         self.transforms = Transforms() if transforms is None else copy.deepcopy(transforms)
         self.allocation = Optimal() if allocation is None else copy.deepcopy(allocation)
@@ -58,6 +61,13 @@ class Model:
     # Set the external multiplier applied to position sizing.
     def set_external_multiplier(self, v):
         self.allocation.set_external_multiplier(v)
+
+    def set_sw_multiplier(self, value):
+        """Set the multiplier applied to this strategy's portfolio weight at fit time."""
+        value = float(value)
+        if not np.isfinite(value) or value < 0:
+            raise ValueError("sw_multiplier must be finite and nonnegative")
+        self.sw_multiplier = value
 
     # Return the model's leverage scaling factor.
     @property

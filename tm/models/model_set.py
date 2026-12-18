@@ -35,7 +35,7 @@ def compute_oos_statistics(sw_signed, dataset, modelset, k_folds=2, seq_path=Fal
 class ModelSet(dict):
     # Configure ModelSet with model, models_map, sw_clip_quantile and related settings.
     def __init__(self, model=None, models_map=None, sw_clip_quantile=0.8, sw_method="k",
-                 sw_signed=True, inner_cv_params=None, min_points_oos=51):
+                 sw_signed=True, inner_cv_params=None, min_points_oos=51, sw_multipliers=None):
         super().__init__()
         if model is not None and models_map is not None:
             raise ValueError("Select one pooling mode")
@@ -44,6 +44,8 @@ class ModelSet(dict):
         if not isinstance(min_points_oos, int) or min_points_oos < 1:
             raise ValueError("min_points_oos must be a positive integer")
         self.model, self.models_map = model, models_map
+        # Per-key overrides also allow pooled members to have distinct multipliers.
+        self.sw_multipliers = dict(sw_multipliers or {})
         self.sw_clip_quantile, self.sw_method = sw_clip_quantile, sw_method
         self.sw_signed = sw_signed or sw_method in {"sr", "iv", "g"}
         self.inner_cv_params = dict(inner_cv_params or {})
@@ -56,6 +58,7 @@ class ModelSet(dict):
         self.__dict__.update(state)
         self.__dict__.setdefault("min_points_oos", 51)
         self.__dict__.setdefault("oos_stats", None)
+        self.__dict__.setdefault("sw_multipliers", {})
 
     # Create an independent copy including nested state.
     def copy(self):
@@ -126,6 +129,8 @@ class ModelSet(dict):
     def estimate(self, dataset, store_details=True):
         if not isinstance(dataset, Dataset) or not dataset:
             raise ValueError("Expected a nonempty Dataset")
+        if self.sw_multipliers.keys() - dataset.keys():
+            raise ValueError("sw_multipliers contains unknown dataset keys")
         groups = self.models_map
         if self.model is not None:
             groups = [{"model": self.model, "apply_to": list(dataset)}]
@@ -157,8 +162,16 @@ class ModelSet(dict):
             stats[key]["k"] = getattr(self[key].allocation, "k", 1.)
         self.oos_stats = stats
         initial = {key: float(not data.empty) for key, data in dataset.items()}
-        self.sw = compute_sw(dataset, stats, self.sw_method, self.sw_signed,
+        base_sw = compute_sw(dataset, stats, self.sw_method, self.sw_signed,
                              initial, self.sw_clip_quantile)
+        multipliers = {key: float(self.sw_multipliers.get(key, self[key].sw_multiplier))
+                       for key in dataset}
+        if any(not np.isfinite(value) or value < 0 for value in multipliers.values()):
+            raise ValueError("sw_multipliers must be finite and nonnegative")
+        adjusted_sw = {key: weight * multipliers[key] for key, weight in base_sw.items()}
+        total = sum(adjusted_sw.values())
+        self.sw = ({key: weight / total for key, weight in adjusted_sw.items()}
+                   if total > 0 else adjusted_sw)
         if store_details:
             self.estimation_dataset = dataset.copy()
         return self

@@ -271,16 +271,36 @@ class RollingVariance(_Rolling):
         return mean, v
 
 
-class RollingInverseVolatility(_Rolling):
-    """Unit signal scaled by the lagged root mean square return."""
+def _decays(value):
+    values = tuple(value) if isinstance(value, (list, tuple)) else (value,)
+    if not values or any(not isinstance(v, (int, float, np.integer, np.floating))
+                         or not 0 < v < 1 for v in values):
+        raise ValueError("Expected one or more decay factors strictly between zero and one")
+    return values
+
+
+class _RollingVolatility(_Rolling):
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10, lag=0):
+        decays = _decays(phi)
+        super().__init__(decays[0], phi_frac_cover, min_points, lag)
+        if len(decays) > 1:
+            self.phi = decays
+
+    def _volatility(self, y):
+        decays = _decays(self.phi)
+        return sum(np.sqrt(predictive_rollvar(y, _kernel(p, self.phi_frac_cover), self.lag))
+                   for p in decays) / len(decays)
+
+
+class RollingInverseVolatility(_RollingVolatility):
+    """Unit signal scaled by the arithmetic mean of lagged RMS estimates across phi."""
     risk_kind = "scaling"
     zero_signal_is_inactive = True
 
     # Compute predictive moments for RollingInverseVolatility from y.
     @_per_sequence
     def posterior_predictive(self, y, **kwargs):
-        f = self._weights
-        scale = np.sqrt(predictive_rollvar(_target(y), f, self.lag))
+        scale = self._volatility(_target(y))
         mean = (scale > 0).astype(float)
         burn = self.min_points + self.lag
         scale[:burn] = 1
@@ -342,6 +362,60 @@ class RollingInverseMultivariateVolatility(_Rolling):
         mean = (np.diagonal(risk, axis1=1, axis2=2) > 0).astype(float)
         mean[:self.min_points + self.lag] = 0
         return mean, risk
+
+
+class RollingEqualSharpe(_RollingVolatility):
+    """Rolling covariance and means for a common unit Sharpe ratio.
+
+    At t, use aligned returns through t - 1 - lag for every asset.
+    phi controls volatility. phi_corr defaults to phi and controls the
+    cross moments and marginal scales used to estimate correlations.
+    Lists average volatilities and correlations separately with equal weights.
+    Shrink correlations toward identity while retaining marginal variances.
+    With volatility matrix S the raw allocation is S^-1 R_shrunk^-1 1.
+    """
+    risk_kind = "covariance"
+    zero_signal_is_inactive = True
+
+    def __init__(self, phi=0.95, phi_frac_cover=0.95, min_points=10,
+                 lag=0, shrinkage=0.2, phi_corr=None):
+        super().__init__(phi, phi_frac_cover, min_points, lag)
+        if phi_corr is not None:
+            decays = _decays(phi_corr)
+            phi_corr = decays[0] if len(decays) == 1 else decays
+        self.phi_corr = phi_corr
+        if not 0 <= shrinkage <= 1:
+            raise ValueError("shrinkage must be in [0, 1]")
+        self.shrinkage = shrinkage
+        self.diagonalize = shrinkage == 1
+
+    @_per_sequence
+    def posterior_predictive(self, y, **kwargs):
+        y = np.asarray(y, dtype=float)
+        if y.ndim == 1:
+            y = y[:, None]
+        phi_corr = getattr(self, "phi_corr", None)
+        decays = _decays(self.phi if phi_corr is None else phi_corr)
+        if np.isscalar(self.phi) and (decays == (self.phi,) or self.diagonalize):
+            cov = self._risk(y, 1 - self.shrinkage)
+            mean = np.sqrt(np.diagonal(cov, axis1=1, axis2=2))
+        else:
+            mean = self._volatility(y)
+            cov = np.zeros((*y.shape, y.shape[1]))
+            if not self.diagonalize:
+                for p in decays:
+                    moment = predictive_rollcov(y, _kernel(p, self.phi_frac_cover), self.lag)
+                    std = np.sqrt(np.diagonal(moment, axis1=1, axis2=2))
+                    ratio = np.divide(mean, std, out=np.zeros_like(std), where=std > 0)
+                    moment *= ratio[:, :, None]
+                    moment *= ratio[:, None, :]
+                    cov += moment
+                cov *= (1 - self.shrinkage) / len(decays)
+            idx = np.arange(y.shape[1])
+            cov[:, idx, idx] = mean ** 2
+            cov[:self.min_points + self.lag] = np.eye(y.shape[1])
+        mean[:max(1, self.min_points) + self.lag] = 0
+        return mean, cov
 
 
 class RollingVarianceLinearRegression(RollingVariance):

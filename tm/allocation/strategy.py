@@ -51,12 +51,19 @@ def soft(m, v, c, b):
 
 
 class Optimal(Allocation):
-    """Solve risk-adjusted positions, then apply fitted scaling and position limits."""
+    """Scale clipped gross exposure by k_std times its std, RMS or mean.
+
+    Fit on rows with at least one active asset. The default std preserves
+    legacy sizing. RMS and mean include persistent exposure in the scale.
+    """
 
     # Configure Optimal with clip_quantile, k_std, diagonal and related settings.
     def __init__(self, clip_quantile=0.99, k_std=3, diagonal=False, use_M=False,
                  max_w=1., demean=False, w_precision=0.0001, var_floor=1e-12,
-                 regularization=0., min_k=1e-10, raw_only = False):
+                 regularization=0., min_k=1e-10, raw_only=False, normalization="std"):
+        if normalization not in ("std", "rms", "mean"):
+            raise ValueError("normalization must be std, rms or mean")
+        self.normalization = normalization
         if not 0 <= clip_quantile <= 1 or not np.isfinite(regularization) or regularization < 0:
             raise ValueError("Invalid quantile or regularization")
         if not all(np.isfinite(v) and v > 0 for v in (k_std, max_w, w_precision, var_floor, min_k)):
@@ -75,6 +82,7 @@ class Optimal(Allocation):
         self.__dict__.setdefault("var_floor", 1e-12)
         self.__dict__.setdefault("regularization", 0.)
         self.__dict__.setdefault("min_k", 1e-10)
+        self.__dict__.setdefault("normalization", "std")
         if self.k < self.min_k:
             self.k = 1.
 
@@ -148,7 +156,15 @@ class Optimal(Allocation):
             centered = np.clip(w, -self.quantiles, self.quantiles) - self.w_mean
             gross = np.where(active, abs(centered), 0.).sum(axis=1)
             usable = active.any(axis=1)
-            self.leverage_scale = gross[usable].std() if usable.any() else 0.
+            gross = gross[usable]
+            if not gross.size:
+                self.leverage_scale = 0.
+            elif self.normalization == "rms":
+                self.leverage_scale = np.sqrt(np.mean(gross ** 2))
+            elif self.normalization == "mean":
+                self.leverage_scale = gross.mean()
+            else:
+                self.leverage_scale = gross.std()
             k = self.k_std * self.leverage_scale
             self.k = k if k >= self.min_k else 1.
         return self
